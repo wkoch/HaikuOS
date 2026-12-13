@@ -21,6 +21,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     echo "ACPI e drivers"
     listdev -d | awk -F'"' '
         $2 ~ /^acpi\/(hid|cid)$/ && $4 ~ /^[A-Za-z0-9_*-]+$/ {print $2, $4}
+        $2=="probook/elan" && $4 ~ /^(ELAN071B|ELAN2513)$/ {print $2, $4}
         $2=="device/driver" && $4 ~ /^[a-zA-Z0-9_./-]+$/ {print $4}' | sort -u
     echo "Dispositivos publicados"
     for d in input audio graphics net power disk/nvme; do

@@ -5,6 +5,17 @@ from pathlib import Path
 import re
 
 
+def elan_status(linux, report):
+    """Separate ACPI enumeration, registration and input publication."""
+    records = set(report.splitlines())
+    for hid in ('ELAN071B', 'ELAN2513'):
+        if not re.search(rf'^(?:ACPI|I2C) {hid}\b', linux, re.M):
+            continue
+        acpi = 'presente' if f'acpi/hid {hid}' in records else 'ausente'
+        marker = 'presente' if f'probook/elan {hid}' in records else 'ausente'
+        yield f'{hid}  ACPI {acpi}, registro do módulo experimental {marker}'
+
+
 def compare_variants(base, experimental):
     """Compare evidence from the two live boots on the same notebook."""
     def details(report, i2c):
@@ -16,7 +27,8 @@ def compare_variants(base, experimental):
                 or '\nDispositivos publicados\n' not in report):
             raise ValueError('Confira os dois relatórios e a ordem das imagens (básica, I²C).')
         entries = {line for line in report.splitlines() if re.fullmatch(
-            r'(?:/dev/input/|drivers/input/|busses/i2c/|bus_managers/i2c/)[\w./-]+', line)}
+            r'(?:/dev/input/|drivers/input/|busses/i2c/|bus_managers/i2c/)[\w./-]+', line)
+            or line in ('probook/elan ELAN071B', 'probook/elan ELAN2513')}
         return versions, entries
 
     old, before = details(base, False)
@@ -52,6 +64,7 @@ def compare(linux, haiku):
         if key in linux:
             found = re.search(rf'^acpi/(hid|cid) {key}$', haiku, re.M)
             yield f'ACPI {key}  ' + ('presente' if found else 'ausente no relatório')
+    yield from elan_status(linux, haiku)
     if 'PNP0C50' in linux and not re.search(r'^/dev/input/.*i2c', haiku, re.M | re.I):
         yield 'Verifique a enumeração I²C antes de testar o driver de entrada.'
     yield 'IDs iguais não comprovam funcionamento. O listdev também pode incluir USB.'
@@ -65,9 +78,12 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         base = args.haiku.read_text()
-        lines = list(compare(args.linux.read_text(), base))
+        linux = args.linux.read_text()
+        lines = list(compare(linux, base))
         if args.experimental:
-            lines.extend(compare_variants(base, args.experimental.read_text()))
+            experiment = args.experimental.read_text()
+            lines.extend(compare_variants(base, experiment))
+            lines.extend(elan_status(linux, experiment))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(*lines, sep='\n')

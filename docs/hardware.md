@@ -5,7 +5,7 @@ Configuração de referência da [HP Brasil](https://www.hp.com/br-pt/shop/probo
 | Componente | Evidência no Haiku R1/beta6 | O que falta comprovar |
 | --- | --- | --- |
 | CPU, UEFI e SSD | Imagem x86_64, carregador EFI e `nvme_disk` | ACPI da HP, inicialização real, estabilidade e desempenho |
-| Radeon Renoir | [radeon_hd](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/graphics/radeon_hd/driver.cpp) lista 0x1636 e 0x1638 | ID real, funcionamento do acelerador, brilho, HDMI, DisplayPort e vídeo 3D |
+| Radeon Renoir | [radeon_hd](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/graphics/radeon_hd/driver.cpp) lista 0x1636 e 0x1638 | Funcionamento do acelerador, brilho, HDMI, DisplayPort e vídeo 3D |
 | Intel AX200 | [iaxwifi200](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/network/wlan/iaxwifi200/dev/pci/if_iwx.c) lista 8086:2723. A imagem inclui `intel_wifi_firmwares` | Carregamento do firmware, associação, velocidade e reconexão |
 | Bluetooth 5 | Pilha e servidor Bluetooth na imagem | Adaptador USB, firmware, pareamento e perfis de áudio |
 | Teclado, touchpad e touchscreen | USB HID, PS/2, `i2c_elan` e [pch_i2c](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/busses/i2c/pch/pch_i2c_acpi.cpp) com AMD0010 e AMDI0010 | Verificar barramento, IDs, ponteiro, gestos, teclas Fn e iluminação |
@@ -16,15 +16,31 @@ Configuração de referência da [HP Brasil](https://www.hp.com/br-pt/shop/probo
 
 Os manifestos de [pacote](https://github.com/haiku/haiku/blob/r1beta6/build/jam/packages/Haiku) e [imagem](https://github.com/haiku/haiku/blob/r1beta6/build/jam/images/definitions/regular) permitem auditar os drivers. A presença de código ou firmware não comprova suporte físico.
 
+## Identificadores do equipamento testado no Linux
+
+Esta tabela resume os componentes úteis ao desenvolvimento. O inventário completo fica em `reports/` na máquina de trabalho. Os testes físicos com Haiku continuam pendentes.
+
+| Componente | Evidência no Linux | Prioridade no primeiro boot |
+| --- | --- | --- |
+| SSD e USB | NVMe `1c5c:1339`, dois xHCI `1022:1639` | Conferir se o SSD aparece no DriveSetup sem alterar o disco. Testar as portas USB. |
+| Vídeo | Radeon `1002:1636` | Conferir a resolução, o brilho e o caminho em `/dev/graphics`. |
+| Rede | Wi-Fi `8086:2723` com `iwlwifi`, USB `8087:0029` | Verificar a AX200 e testar separadamente o Bluetooth. |
+| Áudio | Controladora `1022:15e3`, Realtek ALC236, HDMI `1002:1637` | O [driver HDA](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/audio/hda/hda_controller.cpp) lista a controladora AMD. Testar alto-falantes, entrada, fone e HDMI. |
+| Entrada | DesignWare, `AMDI0010`, `ELAN071B`, `ELAN2513` | Verificar os dois registros e testar cada superfície separadamente. |
+| Sensores | `1022:15e4` com `pcie_mp2_amd` e três entradas `hid-sensor-hub` | Investigar o [AMD Sensor Fusion Hub](https://docs.kernel.org/6.2/hid/amd-sfh-hid.html) para rotação. O inventário não identifica os sensores individuais. |
+| Leitor de cartões | `10ec:522a` com `rtsx_pci` | Não presumir suporte pelo SDHCI. Testar com cartão de dados descartáveis. |
+| Outros USB | `05c8:03dc` e `06cb:00df` | Conferir a [câmera HD e o periférico Synaptics](https://askubuntu.com/questions/1359097/wacom-tablet-not-detected-ubuntu-20-04-hp-probook-x360-435-g7) no listusb. |
+
 ## Experimento com HID sobre I²C
 
-O [driver original](https://github.com/haiku/haiku/tree/r1beta6/src/add-ons/kernel/drivers/input/i2c_hid) procura `PNP0C50` em HID ou CID de um dispositivo I²C enumerado pela ACPI. Não apareceu na pasta de drivers de entrada da mídia oficial testada. O [patch independente](../patches/0001-i2c-probook.patch) é aplicado somente à cópia usada para compilar esse módulo.
+A coleta mostra dois dispositivos com o identificador de compatibilidade `PNP0C50`, ambos ligados ao `i2c_hid_acpi` no Linux. O [i2c_elan da base](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/input/i2c_elan/Driver.cpp) não inclui esses dois nomes na lista de identificação. O [i2c_hid original](https://github.com/haiku/haiku/tree/r1beta6/src/add-ons/kernel/drivers/input/i2c_hid) não estava instalado na mídia oficial testada.
 
-- Lê o descritor antes de usar o registrador de comandos para reiniciar o dispositivo.
-- Verifica tamanhos, limita botões e interruptores de digitalizador e retira a gravação automática de descritores em /tmp.
-- Mantém o dispositivo ligado enquanto há usuários e dá preferência ao driver ELAN específico em caso de coincidência.
+Um [relato sobre o mesmo modelo](https://forums.linuxmint.com/viewtopic.php?p=2721510) associa `ELAN071B` ao touchpad e `ELAN2513` à tela. O inventário registra os nomes ACPI e os IDs HID separadamente, por isso o módulo não exige uma correspondência individual entre as listas.
 
-O módulo usa a leitura periódica do driver original. Não implementa multitoque nativo, rotação ou suspensão. Depende de o barramento I²C aparecer no Haiku. Não força IDs nem limita a seleção ao modelo HP. Se o controlador não aparecer, compare o inventário do outro sistema com o relatório do Haiku antes de trabalhar no driver de toque.
+- O [primeiro patch](../patches/0001-i2c-probook.patch) corrige a leitura do descritor antes do reset, limita tamanhos e contagens, evita gravar descritores em /tmp e mantém o dispositivo ligado enquanto há usuários.
+- Desde a versão 0.3.0, o [segundo patch](../patches/0002-elan-probook.patch) exige o identificador compatível e um dos dois nomes ACPI. Antes de reiniciar o dispositivo, o [filtro](../native/ProBookELAN.h) confere se o descritor informa `04f3:312c` ou `04f3:2ad8`. Outros modelos com os mesmos IDs também podem ser selecionados.
+- O módulo preserva o modo de entrada escolhido pelo firmware. A leitura continua periódica, com uma pausa de 8 ms diante de um pacote vazio ou inválido. O módulo não implementa gestos multitoque, rotação ou suspensão.
+- O marcador `probook/elan` identifica o registro do dispositivo pelo módulo. Ele antecede a validação do descritor e a criação de um caminho de entrada. A presença do marcador não garante que a superfície responde.
 
 ## Registro do primeiro teste
 

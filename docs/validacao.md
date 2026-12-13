@@ -9,7 +9,9 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 3. Confira o SHA-256 das imagens. Use um gravador de imagens em modo bruto para gravar **probook.img** em um pendrive vazio, de pelo menos 2 GB. A gravação substitui todo o conteúdo do pendrive. Confirme modelo e capacidade do destino. Não copie o arquivo para uma partição como um documento.
 4. Inicie o pendrive pelo menu UEFI da HP. Escolha **Try Haiku**. Se necessário, conecte teclado e mouse USB. Escolha o mapa Brazilian (ABNT2) se corresponder ao teclado. Em caso de tela preta, pressione Espaço repetidamente no início do boot UEFI e experimente o modo gráfico de segurança do [carregador](https://i18n.haiku-os.org/userguide/data/export/docs/userguide/en/bootloader.html).
 5. Abra **ProBook** no menu de aplicativos ou em `/boot/system/apps/ProBook`. Salve o relatório pelo botão ou pelo comando `probook-report`. Copie o arquivo da área de trabalho para outra mídia antes de desligar. Revise-o antes de compartilhar.
-6. Se faltar toque ou touchpad, procure `PNP0C50` no relatório e compare com **probook-i2c.img** em outro pendrive. Use um de cada vez. Em caso de travamento ou regressão, volte ao primeiro. O driver experimental pode afetar qualquer dispositivo HID sobre I²C compatível.
+6. Se faltar toque ou touchpad, procure `PNP0C50` no relatório e compare com **probook-i2c.img** em outro pendrive. Use um de cada vez. Em caso de travamento ou regressão, volte ao primeiro. A versão 0.3.0 limita o módulo aos [IDs ELAN observados](hardware.md#experimento-com-hid-sobre-i²c).
+
+Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
 ## Teclado virtual
 

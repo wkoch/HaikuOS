@@ -61,6 +61,8 @@ class Report(unittest.TestCase):
             for name, script in {
                 'listdev': '''if [ "$1" = -d ]; then
                     echo '"acpi/cid" : string : "PNP0C50"'
+                    echo '"probook/elan" : string : "ELAN071B"'
+                    echo '"probook/elan" : string : "PRIVATE"'
                     echo '"device/serial" : string : "PRIVATE"'
                 else
                     echo '  vendor 8086: Intel'
@@ -76,7 +78,7 @@ class Report(unittest.TestCase):
             subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env,
                            stdout=subprocess.PIPE, check=True)
             report = next(desktop.iterdir()).read_text()
-            for key in ['8086:2723', '1234:abcd', 'PNP0C50']:
+            for key in ['8086:2723', '1234:abcd', 'PNP0C50', 'probook/elan ELAN071B']:
                 self.assertIn(key, report)
             self.assertNotIn('PRIVATE', report)
 

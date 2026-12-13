@@ -8,12 +8,14 @@ Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/sho
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.3.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
 | Arquivo em `out/media/` | Conteúdo |
 | --- | --- |
 | `probook.img` | Haiku oficial com o pacote `probook_tools`. Mantém os drivers de fábrica do Haiku. |
-| `probook-i2c.img` | Inclui `probook_i2c` e `probook_teclado`. O teclado virtual fica oculto até você abri-lo. |
+| `probook-i2c.img` | Inclui `probook_i2c` para os dispositivos ELAN observados no ProBook e `probook_teclado`. O teclado virtual fica oculto até você abri-lo. |
 | `*.hpkg` | Pacotes nativos compilados para a base indicada em `release.json`. |
 | `SHA256SUMS` | Somas das duas imagens modificadas e dos três pacotes locais. |
 

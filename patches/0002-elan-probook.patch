@@ -1,0 +1,200 @@
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "DeviceList.h"
+ #include "Driver.h"
++#include "ProBookELAN.h"
+ #include "HIDDevice.h"
+ #include "ProtocolHandler.h"
+ 
+@@ -256,6 +257,21 @@
+ //	#pragma mark - driver module API
+ 
+ 
++static const char*
++probook_compatible_id(device_node* node)
++{
++	const char* hid = NULL;
++	const char* cid = NULL;
++	if (sDeviceManager->get_attr_string(node, ACPI_DEVICE_HID_ITEM, &hid,
++			false) != B_OK
++		|| sDeviceManager->get_attr_string(node, ACPI_DEVICE_CID_ITEM, &cid,
++			false) != B_OK) {
++		return NULL;
++	}
++	return ProBookELAN::MatchesACPI(hid, cid) ? hid : NULL;
++}
++
++
+ static float
+ i2c_hid_support(device_node *parent)
+ {
+@@ -278,29 +294,8 @@
+ 		return B_ERROR;
+ 	}
+ 
+-	const char *name;
+-	if (sDeviceManager->get_attr_string(parent, ACPI_DEVICE_HID_ITEM, &name,
+-		false) == B_OK && name != NULL && strcmp(name, ACPI_NAME_HID_DEVICE) == 0) {
+-		TRACE("i2c_hid_support found an hid i2c device\n");
+-		return 0.55; // Prefer a matching i2c_elan driver (0.6).
+-	}
+-
+-	if (sDeviceManager->get_attr_string(parent, ACPI_DEVICE_CID_ITEM, &name,
+-		false) == B_OK && name != NULL && strcmp(name, ACPI_NAME_HID_DEVICE) == 0) {
+-		TRACE("i2c_hid_support found a compatible hid i2c device\n");
+-		return 0.55; // Prefer a matching i2c_elan driver (0.6).
+-	}
+-
+-	uint16 slaveAddress;
+-	if (sDeviceManager->get_attr_uint16(parent, I2C_DEVICE_SLAVE_ADDR_ITEM,
+-		&slaveAddress, false) != B_OK) {
+-		TRACE("i2c_hid_support found a non hid without addr i2c device\n");
+-		return B_ERROR;
+-	}
+-
+-	TRACE("i2c_hid_support found a non hid i2c device\n");
+-
+-	return 0.0;
++	// Keep the platform ELAN driver ahead of this experiment.
++	return probook_compatible_id(parent) != NULL ? 0.55 : 0.0;
+ }
+ 
+ 
+@@ -308,6 +303,10 @@
+ i2c_hid_register_device(device_node *node)
+ {
+ 	CALLED();
++
++	const char* hid = probook_compatible_id(node);
++	if (hid == NULL)
++		return B_DEVICE_NOT_FOUND;
+ 
+ 	acpi_handle handle;
+ 	if (sDeviceManager->get_attr_uint64(node, ACPI_DEVICE_HANDLE_ITEM,
+@@ -320,7 +319,8 @@
+ 	acpi_object_type* object = acpi_evaluate_dsm(handle, acpiHidGuid, 1, 1);
+ 	if (object == NULL)
+ 		return B_DEVICE_NOT_FOUND;
+-	if (object->object_type != ACPI_TYPE_INTEGER) {
++	if (object->object_type != ACPI_TYPE_INTEGER
++		|| object->integer.integer > 0xffff) {
+ 		free(object);
+ 		return B_DEVICE_NOT_FOUND;
+ 	}
+@@ -329,6 +329,7 @@
+ 	free(object);
+ 	device_attr attrs[] = {
+ 		{ B_DEVICE_PRETTY_NAME, B_STRING_TYPE, { .string = "I2C HID Device" }},
++		{ "probook/elan", B_STRING_TYPE, { .string = hid }},
+ 		{ "descriptorAddress", B_UINT32_TYPE, { .ui32 = descriptorAddress }},
+ 		{ NULL }
+ 	};
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -9,6 +9,7 @@
+ 
+ 
+ #include "Driver.h"
++#include "ProBookELAN.h"
+ #include "HIDDevice.h"
+ #include "HIDReport.h"
+ #include "HIDReportItem.h"
+@@ -59,6 +60,11 @@
+ 		fStatus = B_BAD_DATA;
+ 		return;
+ 	}
++	if (!ProBookELAN::MatchesDescriptor(fDescriptor.wVendorID,
++			fDescriptor.wProductID)) {
++		fStatus = B_DEVICE_NOT_FOUND;
++		return;
++	}
+ 	fStatus = _Reset();
+ 	if (fStatus != B_OK)
+ 		return;
+@@ -119,72 +125,11 @@
+ 		return;
+ 	}
+ 
+-	for (uint32 i = 0; i < fParser.CountReports(HID_REPORT_TYPE_FEATURE); i++) {
+-		HIDReport *report = fParser.ReportAt(HID_REPORT_TYPE_FEATURE, i);
+-
+-		// try to toggle trackpad into a mouse emulated mode
+-		// we may remove this once we are capable to handle multitouch events
+-		// some trackpads ignore this feature, however
+-		HIDReportItem *deviceMode = report->FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+-			B_HID_UID_DIG_DEVICE_MODE);
+-
+-		if (deviceMode) {
+-			status_t result = MaybeScheduleTransfer(report);
+-
+-			if (result != B_OK)
+-				continue;
+-			TRACE_ALWAYS("Found a trackpad mode configuration\n");
+-
+-			if (deviceMode->Extract() == B_OK) {
+-				uint32 value = deviceMode->Data();
+-				TRACE_ALWAYS("Current device mode:%d\n", value);
+-				report->DoneProcessing();
+-				deviceMode->SetData(0);
+-				result = report->SendReport();
+-
+-				if (result != B_OK)
+-					TRACE_ALWAYS("Failed to set trackpad mode\n");
+-			}
+-		}
+-
+-		// we do nothing with this value other than debugging
+-		// perhaps we can get rid of this in a future patch
+-		HIDReportItem *latencyMode = report->FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+-			B_HID_UID_DIG_LATENCY_MODE);
+-
+-		if (latencyMode) {
+-			status_t result = MaybeScheduleTransfer(report);
+-			if (result != B_OK)
+-				continue;
+-
+-			if (latencyMode->Extract() == B_OK) {
+-				uint32 value = latencyMode->Data();
+-				TRACE_ALWAYS("Current latency mode:%d\n", value);
+-				report->DoneProcessing();
+-			}
+-		}
+-
+-		// Some trackpads expects this blob to be fetched before running
+-		// https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/touchpad-windows-precision-touchpad-collection#device-certification-status-feature-report
+-		// https://patchwork.kernel.org/project/linux-input/patch/1457344958-9987-1-git-send-email-benjamin.tissoires@redhat.com/
+-		HIDReportItem *win8Blob = report->FindItem(B_HID_USAGE_PAGE_MICROSOFT,
+-			HID_USAGE_MICROSOFT_THQA_CERTIFICATE);
+-
+-		if (win8Blob != NULL) {
+-
+-			status_t result = MaybeScheduleTransfer(report);
+-
+-			if (result != B_OK)
+-				continue;
+-
+-			report->DoneProcessing();
+-			TRACE_ALWAYS("Fetched a Win8 trackpad blob\n");
+-		}
+-	}
+-
++	// Preserve the firmware's default input mode. Reading the input
++	// register does not fetch a feature report and cannot justify SET_REPORT.
+ 	ProtocolHandler::AddHandlers(*this, fProtocolHandlerList,
+ 		fProtocolHandlerCount);
+-	fStatus = B_OK;
++	fStatus = fProtocolHandlerCount != 0 ? B_OK : B_DEVICE_NOT_FOUND;
+ }
+ 
+ 
+@@ -270,6 +215,8 @@
+ 	else
+ 		actualLength -= 2;
+ 
++	if (actualLength == 0)
++		snooze(8000);
+ 	atomic_set(&fTransferScheduled, 0);
+ 
+ 	fParser.SetReport(status,
