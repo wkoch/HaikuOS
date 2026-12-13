@@ -1,4 +1,6 @@
 """Create two USB images using the official Haiku toolchain in a disposable VM."""
+from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import shutil
@@ -45,30 +47,83 @@ def capture(monitor, work, dest):
     raise RuntimeError('Sem captura do monitor do QEMU.')
 
 
+@contextmanager
+def tablet(work):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect(str(work / 'qmp'))
+        with sock.makefile('rb') as stream:
+            def execute(command, **args):
+                request = {'execute': command, 'arguments': args}
+                sock.sendall(json.dumps(request).encode() + b'\n')
+                while True:
+                    reply = json.loads(stream.readline())
+                    if 'error' in reply:
+                        raise RuntimeError(reply['error'])
+                    if 'return' in reply:
+                        return
+
+            stream.readline()
+            execute('qmp_capabilities')
+            execute('screendump', filename='tablet.ppm')
+            with (work / 'tablet.ppm').open('rb') as ppm:
+                if ppm.readline().strip() != b'P6':
+                    raise RuntimeError('Captura inesperada do QEMU')
+                width, height = map(int, ppm.readline().split())
+            yield execute, width, height
+
+
+def tap(execute, x, y, width, height):
+    coords = {'x': x / (width - 1), 'y': y / (height - 1)}
+    execute('input-send-event', events=[
+        {'type': 'abs', 'data': {'axis': axis, 'value': int(value * 32767)}}
+        for axis, value in coords.items()])
+    time.sleep(.16)
+    for pressed in (True, False):
+        execute('input-send-event', events=[
+            {'type': 'btn', 'data': {'button': 'left', 'down': pressed}}])
+        time.sleep(.13)
+
+
+def desktop_state(pixels):
+    # The default live desktop and FirstBootPrompt share a blue background.
+    blue = pixels.count(bytes((51, 102, 152))) * 3
+    if blue < len(pixels) // 5:
+        return 'booting'
+    if pixels.count(b'\xd8\xd8\xd8') > 50000 and pixels.count(b'\xff\xff\xff') > 10000:
+        return 'welcome'
+    if blue > len(pixels) * .85 and pixels.count(b'\xff\xff\xff') > 100:
+        return 'desktop'
+    return 'booting'
+
+
 def launch(monitor, script, work, out, label):
-    # The Haiku welcome dialog and desktop share a blue background. On a
-    # nested VM the firmware may need considerably more time than on a host.
-    for _ in range(24):
+    # FirstBootPrompt sometimes ignores Enter while input_server starts.
+    # Retry only while the full prompt is still visible.
+    for _ in range(30):
         pixels = capture(monitor, work, out / f'{label}-boot.ppm')
-        if pixels.count(bytes((51, 102, 152))) * 3 > len(pixels) // 5:
+        state = desktop_state(pixels)
+        if state == 'desktop':
             break
+        if state == 'welcome':
+            print(label, 'tela de boas-vindas', flush=True)
+            time.sleep(1)
+            key(monitor, 'ret')
+            time.sleep(3)
         time.sleep(1)
     else:
-        raise RuntimeError(f'Tela de boas-vindas ausente em {label}.')
-    print(label, 'tela de boas-vindas', flush=True)
-    time.sleep(1)
-    # FirstBootPrompt defaults to Try Haiku. Use Tracker's type-ahead search.
-    key(monitor, 'ret')
-    time.sleep(9)
+        raise RuntimeError(f'Área de trabalho ausente em {label}.')
+    print(label, 'área de trabalho', flush=True)
+    time.sleep(2)
     codes = {' ': 'spc', '.': 'dot', '/': 'slash', '-': 'minus', ';': 'semicolon'}
-    # Searching the desktop for "haiku" can open Haiku User Guide.
-    # Open home instead and follow its parent to the current boot volume.
-    for line in ['home', 'alt-up', 'system', 'apps', 'terminal',
+    # Select the volume at the top left with the absolute USB pointer.
+    # Type-ahead on the desktop can select the User Guide on a live boot.
+    with tablet(work) as (execute, width, height):
+        tap(execute, 52, 52, width, height)
+    key(monitor, 'ret')
+    time.sleep(1.5)
+    for line in ['system', 'apps', 'terminal',
                  'mountvolume probook; bash /probook/' + script]:
-        if line == 'alt-up':
-            key(monitor, 'alt-up')
-            time.sleep(1.5)
-            continue
         if line.startswith('mountvolume'):
             capture(monitor, work, out / f'{label}-terminal.ppm')
         for c in line:
@@ -133,6 +188,8 @@ def build(base, kit, cache, out):
         cmd = ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm' if kvm else 'tcg',
                '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '3072', '-smp', '2',
                '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
+               '-qmp', 'unix:qmp,server=on,wait=off',
+               '-device', 'qemu-xhci', '-device', 'usb-tablet',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware.resolve()}']
         for path in disks:
             cmd.extend(['-drive', f'format=raw,file={path.name}'])

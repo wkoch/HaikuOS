@@ -45,41 +45,13 @@ def check_status(text, bus, experimental):
 
 def keyboard_test(work):
     """Use QEMU's emulated USB tablet to type Ação, including a correction."""
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.connect(str(work / 'qmp'))
-        sock.settimeout(5)
-        with sock.makefile('rb') as stream:
-            def execute(command, **args):
-                request = {'execute': command, 'arguments': args}
-                sock.sendall(json.dumps(request).encode() + b'\n')
-                while True:
-                    reply = json.loads(stream.readline())
-                    if 'error' in reply:
-                        raise RuntimeError(reply['error'])
-                    if 'return' in reply:
-                        return
-
-            stream.readline()
-            execute('qmp_capabilities')
-            execute('screendump', filename='keyboard.ppm')
-            with (work / 'keyboard.ppm').open('rb') as ppm:
-                if ppm.readline().strip() != b'P6':
-                    raise RuntimeError('Captura inesperada do QEMU')
-                width, height = map(int, ppm.readline().split())
-            w, h = min(1056, width - 17), min(354, (height - 1) * .42)
-            # Shift, A, ç, ã, extra x, backspace, o and Enter.
-            for col, row in [(0, 4), (0, 3), (9, 3), (3, 0), (2, 4), (10, 2), (8, 2), (10, 3)]:
-                x = (width - 1 - w) / 2 + w * (col + .5) / 12
-                y = height - 8 - h + h * (row + .5) / 6
-                coords = {'x': x / (width - 1), 'y': y / (height - 1)}
-                execute('input-send-event', events=[
-                    {'type': 'abs', 'data': {'axis': axis, 'value': int(value * 32767)}}
-                    for axis, value in coords.items()])
-                time.sleep(.16)
-                for pressed in (True, False):
-                    execute('input-send-event', events=[
-                        {'type': 'btn', 'data': {'button': 'left', 'down': pressed}}])
-                    time.sleep(.13)
+    with media.tablet(work) as (execute, width, height):
+        w, h = min(1056, width - 17), min(354, (height - 1) * .42)
+        # Shift, A, ç, ã, extra x, backspace, o and Enter.
+        for col, row in [(0, 4), (0, 3), (9, 3), (3, 0), (2, 4), (10, 2), (8, 2), (10, 3)]:
+            x = (width - 1 - w) / 2 + w * (col + .5) / 12
+            y = height - 8 - h + h * (row + .5) / 6
+            media.tap(execute, x, y, width, height)
 
 
 def boot(image, bus, cache, results):

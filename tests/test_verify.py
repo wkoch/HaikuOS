@@ -82,3 +82,11 @@ class Monitor(unittest.TestCase):
             pixels = verify.media.capture(FakeMonitor(), work, work / 'out.ppm')
             self.assertEqual(pixels, data[-6:])
             self.assertEqual((work / 'out.ppm').read_bytes(), data)
+
+    def test_desktop_requires_icons_and_no_welcome_dialog(self):
+        blue = bytes((51, 102, 152)) * 950000
+        self.assertEqual(verify.media.desktop_state(blue), 'booting')
+        self.assertEqual(verify.media.desktop_state(blue + b'\xff' * 3000), 'desktop')
+        prompt = blue + b'\xd8' * 165000 + b'\xff' * 40000
+        self.assertEqual(verify.media.desktop_state(prompt), 'welcome')
+        self.assertEqual(verify.media.desktop_state(b'\0' * 60000), 'booting')
