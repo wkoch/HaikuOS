@@ -1,0 +1,7 @@
+/out/
+/reports/
+*.iso
+*.img
+*.hpkg
+__pycache__/
+*.pyc

@@ -1,0 +1,60 @@
+# Haiku no HP ProBook x360 435 G7
+
+Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++ e um driver HID sobre I²C opcional.
+
+**Estado experimental.** As duas imagens iniciaram com UEFI em QEMU. O painel abriu e o relatório foi gerado em ambas. Falta testar no ProBook real. Mantenha o sistema atual até validar o hardware e restaurar um backup de teste.
+
+## Primeiro teste
+
+Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
+
+| Arquivo em `out/media/` | Conteúdo |
+| --- | --- |
+| `probook.img` | Haiku oficial com o pacote `probook_tools`. Mantém os drivers de fábrica do Haiku. |
+| `probook-i2c.img` | Adiciona o pacote experimental `probook_i2c` para comparar o comportamento do touchpad e da tela. |
+| `*.hpkg` | Pacotes nativos compilados para a base indicada em `release.json`. |
+| `SHA256SUMS` | Somas das duas imagens modificadas e dos dois pacotes locais. |
+
+![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
+
+O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
+
+## Gerar as imagens no Linux
+
+Use Python 3.11 ou superior, Git e curl. Para montar as imagens, use QEMU x86_64, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para a VM. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl qemu-system-x86 ovmf mtools dosfstools`.
+
+```bash
+git clone https://github.com/wkoch/HaikuOS.git
+cd HaikuOS
+python3 -m unittest discover -s tests -v
+python3 tools/probook.py images
+(cd out/media && sha256sum -c SHA256SUMS)
+```
+
+A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO e o código antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
+
+O cache fica em `~/.cache/haiku-probook/`. O diretório `out/` é gerado e pode ser sobrescrito. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
+
+## Atualizar o projeto
+
+A [rotina do GitHub Actions](.github/workflows/haiku.yml) testa as ferramentas e reaplica os patches a cada push. Às segundas-feiras e na execução manual também procura uma base nova e mostra o diff no resumo da execução. O fluxo tem permissão apenas de leitura. Ele não instala versões no notebook nem faz merge automático.
+
+```bash
+python3 tools/probook.py check
+python3 tools/probook.py update
+git diff -- release.json
+python3 tools/probook.py images
+```
+
+- `check` retorna 0 para a versão atual, 2 quando há atualização e 1 em caso de erro. A detecção usa o arquivo x86_64 anunciado pelo Haiku, evitando branches de pré-lançamento.
+- `update` compara a soma publicada da ISO e a revisão do ramo da versão. Só grava o novo manifesto se os patches aplicarem. Revise a origem, a soma e o diff. Em caso de conflito, adapte ou retire o patch e teste de novo.
+- `iso` baixa e verifica só a mídia oficial. `prepare` gera só o kit em `out/kit`. Com o ambiente de desenvolvimento correspondente no Haiku, execute `bash build.sh` dentro do kit ou acrescente `--i2c` para compilar também o driver.
+- Teste a nova mídia antes de versionar `release.json`. Guarde uma cópia da mídia anterior. Mantenha o sistema instalado pelo atualizador do Haiku e confira os pacotes locais a cada troca de versão. Uma revisão nova do ramo só atualiza as fontes extraídas. O sistema da imagem segue a ISO publicada.
+
+## Base e limites
+
+O [manifesto](release.json) fixa o ramo, o commit do [espelho de código do Haiku](https://github.com/haiku/haiku) e o SHA-256 da ISO oficial. No primeiro teste, a ISO R1/beta6 era hrev59866+79. Os arquivos do driver e de configuração extraídos da revisão posterior do ramo eram iguais aos da revisão da ISO. As imagens locais têm somas próprias e não são distribuições oficiais.
+
+Consulte a [matriz de hardware](docs/hardware.md) e o [roteiro de validação](docs/validacao.md). O código fica separado do projeto Haiku. A [política de contribuições do Haiku](https://github.com/haiku/haiku/blob/r1beta6/AGENTS.md) não aceita material produzido com assistência de IA. Não envie estes patches ao projeto original.
+
+Os fontes de terceiros preservam as licenças dos respectivos autores. A compilação inclui o aviso e os créditos do Haiku no pacote do driver.

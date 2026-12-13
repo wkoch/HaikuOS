@@ -1,0 +1,36 @@
+name: Haiku x86_64
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 12 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Testar ferramentas e preparar fontes
+        run: |
+          python3 -m unittest discover -s tests -v
+          for f in native/*.sh native/probook-report tools/*.sh; do bash -n "$f"; done
+          python3 tools/probook.py prepare
+      - name: Testar atualização contra a versão publicada
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          python3 tools/probook.py update
+          if ! git diff --quiet -- release.json; then
+            echo '### Nova base disponível' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Revise o diff abaixo e execute `python3 tools/probook.py update` localmente.' >> "$GITHUB_STEP_SUMMARY"
+            echo '```diff' >> "$GITHUB_STEP_SUMMARY"
+            git diff -- release.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Nova base do Haiku disponível. Os patches foram reaplicados."
+          fi

@@ -1,0 +1,168 @@
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -44,8 +44,6 @@
+ 		fI2C(i2c),
+ 		fI2CCookie(i2cCookie)
+ {
+-	_Reset();
+-
+ 	// fetch HID descriptor
+ 	fStatus = _FetchBuffer((uint8*)&fDescriptorAddress,
+ 		sizeof(fDescriptorAddress), &fDescriptor, sizeof(fDescriptor));
+@@ -53,6 +51,17 @@
+ 		ERROR("failed to fetch HID descriptor\n");
+ 		return;
+ 	}
++
++	// The command register is defined by the descriptor, including for reset.
++	if (fDescriptor.wHIDDescLength != sizeof(fDescriptor)
++		|| fDescriptor.bcdVersion != 0x0100 || fDescriptor.wMaxInputLength < 3
++		|| fDescriptor.wReportDescLength == 0) {
++		fStatus = B_BAD_DATA;
++		return;
++	}
++	fStatus = _Reset();
++	if (fStatus != B_OK)
++		return;
+ 
+ 	// fetch HID Report descriptor
+ 
+@@ -76,18 +85,6 @@
+ 		return;
+ 	}
+ 
+-#if 1
+-	// save report descriptor for troubleshooting
+-	char outputFile[128];
+-	sprintf(outputFile, "/tmp/i2c_hid_report_descriptor_%04x_%04x.bin",
+-		fDescriptor.wVendorID, fDescriptor.wProductID);
+-	int fd = open(outputFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+-	if (fd >= 0) {
+-		write(fd, fReportDescriptor, descriptorLength);
+-		close(fd);
+-	}
+-#endif
+-
+ 	status_t result = fParser.ParseReportDescriptor(fReportDescriptor,
+ 		descriptorLength);
+ 	free(fReportDescriptor);
+@@ -106,6 +103,7 @@
+ 
+ 	fTransferBufferSize = fParser.MaxReportSize();
+ 	if (fTransferBufferSize == 0) {
++		fStatus = B_BAD_DATA;
+ 		TRACE_ALWAYS("report claims a report size of 0\n");
+ 		return;
+ 	}
+@@ -206,7 +204,14 @@
+ status_t
+ HIDDevice::Open(ProtocolHandler *handler, uint32 flags)
+ {
+-	atomic_add(&fOpenCount, 1);
++	if (atomic_add(&fOpenCount, 1) == 0) {
++		status_t status = _SetPower(I2C_HID_POWER_ON);
++		if (status != B_OK) {
++			atomic_add(&fOpenCount, -1);
++			return status;
++		}
++		snooze(10000);
++	}
+ 
+ #if 0
+ 	// Supposedly the host should reset the device when connecting
+@@ -224,8 +229,8 @@
+ status_t
+ HIDDevice::Close(ProtocolHandler *handler)
+ {
+-	atomic_add(&fOpenCount, -1);
+-	_SetPower(I2C_HID_POWER_OFF);
++	if (atomic_add(&fOpenCount, -1) == 1)
++		_SetPower(I2C_HID_POWER_OFF);
+ 
+ 	return B_OK;
+ }
+@@ -259,7 +264,8 @@
+ 
+ 	uint16 actualLength = fTransferBuffer[0] | (fTransferBuffer[1] << 8);
+ 
+-	if (actualLength <= 2 || actualLength == 0xffff)
++	if (actualLength <= 2 || actualLength == 0xffff
++		|| actualLength > fDescriptor.wMaxInputLength)
+ 		actualLength = 0;
+ 	else
+ 		actualLength -= 2;
+@@ -408,6 +414,8 @@
+ 	cmd[dataOffset++] = fDescriptor.wDataRegister & 0xff;
+ 	cmd[dataOffset++] = fDescriptor.wDataRegister >> 8;
+ 
++	if (reportSize > fDescriptor.wMaxInputLength || reportSize > 0xffff - 3)
++		return B_BAD_VALUE;
+ 	size_t bufferLength = reportSize + 1 + 2;
+ 
+ 	fTransferBuffer[0] = bufferLength & 0x00ff;
+--- a/hid_shared/MouseProtocolHandler.cpp
++++ b/hid_shared/MouseProtocolHandler.cpp
+@@ -46,12 +46,14 @@
+ 			continue;
+ 
+ 		if (item->UsagePage() == B_HID_USAGE_PAGE_BUTTON
+-			&& item->UsageID() - 1 < B_MAX_MOUSE_BUTTONS) {
++			&& buttonCount < B_MAX_MOUSE_BUTTONS
++			&& item->UsageID() > 0 && item->UsageID() <= B_MAX_MOUSE_BUTTONS) {
+ 			fButtons[buttonCount++] = item;
+ 		}
+ 	}
+ 
+-	fButtons[buttonCount] = NULL;
++	if (buttonCount < B_MAX_MOUSE_BUTTONS)
++		fButtons[buttonCount] = NULL;
+ 
+ 	fWheel = report.FindItem(B_HID_USAGE_PAGE_GENERIC_DESKTOP,
+ 		B_HID_UID_GD_WHEEL);
+--- a/hid_shared/TabletProtocolHandler.cpp
++++ b/hid_shared/TabletProtocolHandler.cpp
+@@ -56,19 +56,23 @@
+ 			continue;
+ 
+ 		if (item->UsagePage() == B_HID_USAGE_PAGE_BUTTON
+-			&& item->UsageID() - 1 < B_MAX_MOUSE_BUTTONS) {
++			&& buttonCount < B_MAX_MOUSE_BUTTONS
++			&& item->UsageID() > 0 && item->UsageID() <= B_MAX_MOUSE_BUTTONS) {
+ 			fButtons[buttonCount++] = item;
+ 		}
+ 
+ 		if (item->UsagePage() == B_HID_USAGE_PAGE_DIGITIZER
++			&& switchCount < B_MAX_DIGITIZER_SWITCHES
+ 			&& item->UsageID() >= B_HID_UID_DIG_TIP_SWITCH
+ 			&& item->UsageID() <= B_HID_UID_DIG_TABLET_PICK) {
+ 			fSwitches[switchCount++] = item;
+ 		}
+ 	}
+ 
+-	fButtons[buttonCount] = NULL;
+-	fSwitches[switchCount] = NULL;
++	if (buttonCount < B_MAX_MOUSE_BUTTONS)
++		fButtons[buttonCount] = NULL;
++	if (switchCount < B_MAX_DIGITIZER_SWITCHES)
++		fSwitches[switchCount] = NULL;
+ 
+ 	fWheel = report.FindItem(B_HID_USAGE_PAGE_GENERIC_DESKTOP,
+ 		B_HID_UID_GD_WHEEL);
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -282,13 +282,13 @@
+ 	if (sDeviceManager->get_attr_string(parent, ACPI_DEVICE_HID_ITEM, &name,
+ 		false) == B_OK && name != NULL && strcmp(name, ACPI_NAME_HID_DEVICE) == 0) {
+ 		TRACE("i2c_hid_support found an hid i2c device\n");
+-		return 0.6;
++		return 0.55; // Prefer a matching i2c_elan driver (0.6).
+ 	}
+ 
+ 	if (sDeviceManager->get_attr_string(parent, ACPI_DEVICE_CID_ITEM, &name,
+ 		false) == B_OK && name != NULL && strcmp(name, ACPI_NAME_HID_DEVICE) == 0) {
+ 		TRACE("i2c_hid_support found a compatible hid i2c device\n");
+-		return 0.6;
++		return 0.55; // Prefer a matching i2c_elan driver (0.6).
+ 	}
+ 
+ 	uint16 slaveAddress;

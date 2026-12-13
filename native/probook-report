@@ -1,0 +1,34 @@
+#!/bin/bash
+# Collect only device IDs and published nodes. Avoid serial numbers, network
+# names, hostnames, MACs, input events and the raw syslog.
+set -euo pipefail
+umask 077
+file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
+{
+    echo "ProBook x360 435 G7 • 18Z98LA • $(uname -srmv)"
+    echo "A presença de um dispositivo não confirma seu funcionamento."
+    echo "Vídeo"
+    screenmode -s || echo "Modo indisponível"
+    screenmode -s -B 2>/dev/null || echo "Brilho indisponível"
+    echo "IDs do listdev"
+    listdev | awk '
+        $1=="vendor" && $2 ~ /^[[:xdigit:]]{4}:$/ {v=substr($2,1,4)}
+        $1=="device" && $2 ~ /^[[:xdigit:]]{4}:$/ && v {
+            print v ":" substr($2,1,4); v=""
+        }' | sort -u
+    echo "USB"
+    listusb | awk '$1 ~ /^[[:xdigit:]]{4}:[[:xdigit:]]{4}$/ {print $1}' | sort -u
+    echo "ACPI e drivers"
+    listdev -d | awk -F'"' '
+        $2 ~ /^acpi\/(hid|cid)$/ && $4 ~ /^[A-Za-z0-9_*-]+$/ {print $2, $4}
+        $2=="device/driver" && $4 ~ /^[a-zA-Z0-9_./-]+$/ {print $4}' | sort -u
+    echo "Dispositivos publicados"
+    for d in input audio graphics net power disk/nvme; do
+        if [ -d "/dev/$d" ]; then find "/dev/$d" ! -type d; fi
+    done
+    echo "Pacotes"
+    for p in /system/packages/{haiku-,probook_,intel_wifi_firmwares-}*.hpkg; do
+        if [ -f "$p" ]; then basename "$p"; fi
+    done
+} >"$file"
+echo "$file"

@@ -1,0 +1,98 @@
+"""Create two USB images using the official Haiku toolchain in a disposable VM."""
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+from probook import sha256
+
+
+def key(monitor, name):
+    monitor.sendall(f'sendkey {name} 40\n'.encode())
+    time.sleep(.09)
+    try:
+        while monitor.recv(8192):
+            pass
+    except TimeoutError:
+        pass
+
+
+def launch(monitor):
+    # FirstBootPrompt defaults to Try Haiku. Use Tracker's type-ahead search.
+    key(monitor, 'ret')
+    time.sleep(6)
+    codes = {' ': 'spc', '.': 'dot', '/': 'slash', '-': 'minus', ';': 'semicolon'}
+    for line in ['haiku', 'system', 'apps', 'terminal',
+                 'mountvolume probook; bash /probook/guest.sh --disposable-vm bootstrap']:
+        for c in line:
+            key(monitor, codes.get(c, c))
+        key(monitor, 'ret')
+        time.sleep(1)
+
+
+def build(base, kit, cache, out):
+    firmware = Path(os.getenv('OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd'))
+    if not firmware.is_file():
+        raise RuntimeError('Defina OVMF_CODE com o caminho do firmware UEFI OVMF.')
+    mcopy = shutil.which('mcopy') or str(cache / 'bin/mcopy')
+    for name in ['qemu-system-x86_64', mcopy, 'mkfs.fat']:
+        if not shutil.which(name):
+            raise RuntimeError('Ferramenta ausente: ' + name)
+    # QEMU only sees four newly created regular files, never host disks.
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        work = Path(tmp)
+        disk = work / 'kit.img'
+        with disk.open('wb') as stream:
+            stream.truncate(128 * 1024**2)
+        subprocess.run(['mkfs.fat', '-F32', '-n', 'PROBOOK', disk], check=True)
+        subprocess.run([mcopy, '-si', disk, *kit.iterdir(),
+                        Path(__file__).with_name('guest.sh'), '::'], check=True)
+        variants = [work / 'probook.img', work / 'probook-i2c.img']
+        disks = [work / 'builder.img', disk, *variants]
+        for path in [disks[0], *variants]:
+            shutil.copyfile(base, path)
+        kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
+        cmd = ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm' if kvm else 'tcg',
+               '-cpu', 'host' if kvm else 'max', '-m', '3072', '-smp', '4',
+               '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
+               '-drive', f'if=pflash,format=raw,readonly=on,file={firmware.resolve()}']
+        for path in disks:
+            cmd.extend(['-drive', f'format=raw,file={path.name}'])
+        print('Compilando no Haiku em QEMU...', flush=True)
+        with subprocess.Popen(cmd, cwd=work) as vm:
+            try:
+                time.sleep(int(os.getenv('BOOT_WAIT', '16' if kvm else '100')))
+                with socket.socket(socket.AF_UNIX) as mon:
+                    mon.connect(str(work / 'monitor'))
+                    mon.settimeout(.01)
+                    launch(mon)
+                    try:
+                        vm.wait(timeout=120 if kvm else 600)
+                    except subprocess.TimeoutExpired:
+                        mon.sendall(b'screendump timeout.ppm\n')
+                        time.sleep(1)
+                        shutil.copyfile(work / 'timeout.ppm', out / 'timeout.ppm')
+                        raise RuntimeError('Confira out/timeout.ppm e ajuste BOOT_WAIT.')
+            finally:
+                if vm.poll() is None:
+                    vm.kill()
+        log = out / 'build.log'
+        subprocess.run([mcopy, '-oi', disk, '::build.log', log], check=True)
+        if vm.returncode or not log.read_text().rstrip().endswith('PROBOOK_OK'):
+            raise RuntimeError(log.read_text()[-1800:])
+        subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)
+        packages = sorted(work.glob('*.hpkg'))
+        if len(packages) != 2:
+            raise RuntimeError('Faltam pacotes na imagem de compilação')
+        artifacts = variants + packages
+        sums = ''.join(f'{sha256(path)}  {path.name}\n' for path in artifacts)
+        dest = out / 'media'
+        dest.mkdir(exist_ok=True)
+        for path in artifacts:
+            shutil.move(path, dest / path.name)
+        (dest / 'SHA256SUMS').write_text(sums)
+        shutil.copyfile(kit / 'release.json', dest / 'release.json')
+        print(dest)
