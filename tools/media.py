@@ -61,8 +61,14 @@ def launch(monitor, script, work, out, label):
     key(monitor, 'ret')
     time.sleep(9)
     codes = {' ': 'spc', '.': 'dot', '/': 'slash', '-': 'minus', ';': 'semicolon'}
-    for line in ['haiku', 'system', 'apps', 'terminal',
+    # Searching the desktop for "haiku" can open Haiku User Guide.
+    # Open home instead and follow its parent to the current boot volume.
+    for line in ['home', 'alt-up', 'system', 'apps', 'terminal',
                  'mountvolume probook; bash /probook/' + script]:
+        if line == 'alt-up':
+            key(monitor, 'alt-up')
+            time.sleep(1.5)
+            continue
         if line.startswith('mountvolume'):
             capture(monitor, work, out / f'{label}-terminal.ppm')
         for c in line:
