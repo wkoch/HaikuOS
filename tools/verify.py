@@ -99,7 +99,7 @@ def boot(image, bus, cache, results):
         device = 'nvme,serial=PROBOOKTEST' if bus == 'nvme' else 'usb-storage'
         (work / 'os.img').symlink_to(image.resolve())
         cmd = ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm' if kvm else 'tcg',
-               '-cpu', 'host' if kvm else 'max', '-m', '2048', '-smp', '2',
+               '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '2048', '-smp', '2',
                '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
                '-qmp', 'unix:qmp,server=on,wait=off',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware}',
@@ -113,11 +113,15 @@ def boot(image, bus, cache, results):
                 with socket.socket(socket.AF_UNIX) as monitor:
                     monitor.connect(str(work / 'monitor'))
                     monitor.settimeout(.01)
-                    media.launch(monitor, 'smoke.sh')
+                    media.launch(monitor, 'smoke.sh', work, results, label)
                     if experimental:
                         time.sleep(3 if kvm else 9)
                         keyboard_test(work)
-                    vm.wait(timeout=60 if kvm else 180)
+                    try:
+                        vm.wait(timeout=60 if kvm else 180)
+                    except subprocess.TimeoutExpired:
+                        media.capture(monitor, work, results / f'{label}-timeout.ppm')
+                        raise
             finally:
                 if vm.poll() is None:
                     vm.kill()

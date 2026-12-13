@@ -45,7 +45,8 @@ jobs:
       - name: Compilar e testar a base candidata em QEMU
         if: inputs.verify_images || steps.candidate.outputs.changed == 'true'
         env:
-          BOOT_WAIT: '24'
+          BOOT_WAIT: '8'
+          KVM_CPU: 'Nehalem,hypervisor=off'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools acl
@@ -67,3 +68,14 @@ jobs:
             out/media/*.hpkg
             out/media/HPKG-SHA256SUMS
             out/media/release.json
+      - name: Diagnóstico de falha da VM
+        if: failure() && (inputs.verify_images || steps.candidate.outputs.changed == 'true')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostico-qemu
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            out/*.ppm
+            out/checks/*.ppm
+            out/build.log

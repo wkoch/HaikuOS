@@ -23,17 +23,53 @@ def key(monitor, name):
         pass
 
 
-def launch(monitor, script):
+def capture(monitor, work, dest):
+    """Store a guest-only screenshot, even when the VM exits on a timeout."""
+    target = work / 'capture.ppm'
+    target.unlink(missing_ok=True)
+    monitor.sendall(b'screendump capture.ppm\n')
+    for _ in range(50):
+        time.sleep(.08)
+        if not target.is_file():
+            continue
+        with target.open('rb') as f:
+            try:
+                magic = f.readline()
+                width, height = map(int, f.readline().split())
+                f.readline()
+            except ValueError:
+                continue
+            if magic == b'P6' and target.stat().st_size >= f.tell() + width * height * 3:
+                shutil.copyfile(target, dest)
+                return f.read()
+    raise RuntimeError('Sem captura do monitor do QEMU.')
+
+
+def launch(monitor, script, work, out, label):
+    # The Haiku welcome dialog and desktop share a blue background. On a
+    # nested VM the firmware may need considerably more time than on a host.
+    for _ in range(24):
+        pixels = capture(monitor, work, out / f'{label}-boot.ppm')
+        if pixels.count(bytes((51, 102, 152))) * 3 > len(pixels) // 5:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError(f'Tela de boas-vindas ausente em {label}.')
+    print(label, 'tela de boas-vindas', flush=True)
+    time.sleep(1)
     # FirstBootPrompt defaults to Try Haiku. Use Tracker's type-ahead search.
     key(monitor, 'ret')
-    time.sleep(6)
+    time.sleep(9)
     codes = {' ': 'spc', '.': 'dot', '/': 'slash', '-': 'minus', ';': 'semicolon'}
     for line in ['haiku', 'system', 'apps', 'terminal',
                  'mountvolume probook; bash /probook/' + script]:
+        if line.startswith('mountvolume'):
+            capture(monitor, work, out / f'{label}-terminal.ppm')
         for c in line:
             key(monitor, codes.get(c, c))
         key(monitor, 'ret')
-        time.sleep(1)
+        time.sleep(1.5)
+    print(label, 'comando enviado', flush=True)
 
 
 def tools(cache):
@@ -89,7 +125,7 @@ def build(base, kit, cache, out):
             shutil.copyfile(base, path)
         kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
         cmd = ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm' if kvm else 'tcg',
-               '-cpu', 'host' if kvm else 'max', '-m', '3072', '-smp', '4',
+               '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '3072', '-smp', '2',
                '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware.resolve()}']
         for path in disks:
@@ -101,9 +137,9 @@ def build(base, kit, cache, out):
                 with socket.socket(socket.AF_UNIX) as mon:
                     mon.connect(str(work / 'monitor'))
                     mon.settimeout(.01)
-                    launch(mon, 'guest.sh --disposable-vm bootstrap')
+                    launch(mon, 'guest.sh --disposable-vm bootstrap', work, out, 'builder')
                     try:
-                        vm.wait(timeout=120 if kvm else 600)
+                        vm.wait(timeout=75 if kvm else 600)
                     except subprocess.TimeoutExpired:
                         mon.sendall(b'screendump timeout.ppm\n')
                         time.sleep(1)
