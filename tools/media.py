@@ -34,7 +34,7 @@ def capture(monitor, work, dest):
             continue
         with target.open('rb') as f:
             try:
-                magic = f.readline()
+                magic = f.readline().strip()
                 width, height = map(int, f.readline().split())
                 f.readline()
             except ValueError:

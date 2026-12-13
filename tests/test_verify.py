@@ -66,3 +66,19 @@ class Media(unittest.TestCase):
             (path / 'probook.img').write_bytes(b'corrupt')
             with self.assertRaises(ValueError):
                 verify.check_artifacts(path, lock)
+
+
+class Monitor(unittest.TestCase):
+    def test_qemu_ppm_header_and_pixels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            data = b'P6\n2 1\n255\n\x33\x66\x98\x00\x00\x00'
+
+            class FakeMonitor:
+                def sendall(self, command):
+                    if command == b'screendump capture.ppm\n':
+                        (work / 'capture.ppm').write_bytes(data)
+
+            pixels = verify.media.capture(FakeMonitor(), work, work / 'out.ppm')
+            self.assertEqual(pixels, data[-6:])
+            self.assertEqual((work / 'out.ppm').read_bytes(), data)
