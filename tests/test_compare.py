@@ -1,5 +1,5 @@
 import unittest
-from tools.compare import compare
+from tools.compare import compare, compare_variants
 
 
 class Comparison(unittest.TestCase):
@@ -14,3 +14,32 @@ class Comparison(unittest.TestCase):
     def test_incomplete(self):
         with self.assertRaises(ValueError):
             list(compare('USB 1234:abcd', ''))
+
+
+class VariantComparison(unittest.TestCase):
+    @staticmethod
+    def sample(experimental):
+        return ('\nACPI e drivers\n'
+                + ('drivers/input/i2c_hid/driver_v1\n' if experimental else '')
+                + 'Dispositivos publicados\n/dev/input/mouse/ps2/0\n'
+                + ('/dev/input/tablet/i2c/0\n' if experimental else '')
+                + 'Pacotes\nhaiku-r1.hpkg\nprobook_tools-1.hpkg\n'
+                + ('probook_i2c-1.hpkg\n' if experimental else ''))
+
+    def test_new_node(self):
+        rows = list(compare_variants(self.sample(False), self.sample(True)))
+        self.assertIn('+ /dev/input/tablet/i2c/0', rows)
+        self.assertIn('+ drivers/input/i2c_hid/driver_v1', rows)
+        self.assertFalse(any('ps2' in row for row in rows))
+
+    def test_package_without_driver(self):
+        base = self.sample(False)
+        rows = list(compare_variants(base, base + 'probook_i2c-1.hpkg\n'))
+        self.assertTrue(any('não aparece' in line for line in rows))
+        self.assertFalse(any('Novo caminho' in line for line in rows))
+
+    def test_wrong_order_and_mismatched_versions(self):
+        base, exp = self.sample(False), self.sample(True)
+        for a, b in [(exp, base), (base, base), (base, exp.replace('r1', 'r2')), (base, '')]:
+            with self.assertRaises(ValueError):
+                list(compare_variants(a, b))

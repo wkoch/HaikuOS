@@ -36,6 +36,14 @@ O inventário consulta sysfs e, quando disponível, o codec HDA em /proc. Regist
 
 O comparador indica IDs presentes e ausentes. Ele não separa dispositivos idênticos. Um ID PCI também pode coincidir com um USB na saída do listdev. Uma ausência pode indicar falha de enumeração, dispositivo desativado ou diferença entre os relatórios. Se usar ambas as imagens, guarde os relatórios com nomes diferentes e compare cada um com o mesmo inventário.
 
+Para medir o efeito da imagem experimental, mantenha os mesmos periféricos e use os dois relatórios na ordem abaixo.
+
+```bash
+python3 tools/compare.py reports/linux.txt reports/haiku.txt reports/haiku-i2c.txt
+```
+
+O sinal `+` indica um driver ou caminho que só aparece no segundo relatório. O sinal `-` identifica o que deixou de aparecer. Confira se a versão do Haiku e do painel é a mesma. O comparador recusa versões diferentes e relatórios em ordem invertida. Um novo caminho como `/dev/input/tablet/i2c/0` é motivo para repetir o teste de toque. O número final também pode mudar pela ordem de detecção.
+
 ## Critérios para uso diário
 
 Anote para cada item a imagem, a revisão, o resultado, o que fez e qualquer falha. Todos os testes físicos abaixo estão pendentes.

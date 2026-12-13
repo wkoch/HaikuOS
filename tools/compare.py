@@ -5,6 +5,37 @@ from pathlib import Path
 import re
 
 
+def compare_variants(base, experimental):
+    """Compare evidence from the two live boots on the same notebook."""
+    def details(report, i2c):
+        packages = report.partition('\nPacotes\n')[2].splitlines()
+        versions = {p for p in packages if p.startswith(('haiku-', 'probook_tools-'))}
+        if (not any(p.startswith('haiku-') for p in versions)
+                or not any(p.startswith('probook_tools-') for p in versions)
+                or any(p.startswith('probook_i2c-') for p in packages) != i2c
+                or '\nDispositivos publicados\n' not in report):
+            raise ValueError('Confira os dois relatórios e a ordem das imagens (básica, I²C).')
+        entries = {line for line in report.splitlines() if re.fullmatch(
+            r'(?:/dev/input/|drivers/input/|busses/i2c/|bus_managers/i2c/)[\w./-]+', line)}
+        return versions, entries
+
+    old, before = details(base, False)
+    new, after = details(experimental, True)
+    if old != new:
+        raise ValueError('As versões do Haiku ou do painel diferem entre as imagens.')
+    yield 'Diferenças de entrada e I²C entre a imagem básica e a experimental'
+    for entry in sorted(before - after):
+        yield '- ' + entry
+    for entry in sorted(after - before):
+        yield '+ ' + entry
+    if before == after:
+        yield 'Nenhuma diferença nos drivers e caminhos de entrada registrados.'
+    if not any(line.startswith('drivers/input/i2c_hid/') for line in after):
+        yield 'O pacote I²C está instalado, mas o driver i2c_hid não aparece no listdev.'
+    if any(re.fullmatch(r'/dev/input/[^/]+/i2c/\d+', line) for line in after - before):
+        yield 'Novo caminho I²C. Teste a tela com o dedo e o touchpad separadamente.'
+
+
 def compare(linux, haiku):
     if 'IDs do listdev' not in haiku or 'ACPI e drivers' not in haiku:
         raise ValueError('Relatório Haiku incompleto ou inválido.')
@@ -14,6 +45,7 @@ def compare(linux, haiku):
     usb = haiku.partition('\nUSB\n')[2].partition('\nACPI e drivers')[0].lower().splitlines()
     ids = set(haiku.lower().splitlines())
     for bus, device in sorted(set(inventory)):
+        bus = bus.upper()
         found = device.lower() in (usb if bus == 'USB' else ids)
         yield f'{bus} {device}  ' + ('ID presente' if found else 'ID ausente no relatório')
     for key in ('AMDI0010', 'AMD0010', 'PNP0C50'):
@@ -29,6 +61,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('linux', type=Path)
     parser.add_argument('haiku', type=Path)
+    parser.add_argument('experimental', type=Path, nargs='?', help='Relatório de probook-i2c.img')
     args = parser.parse_args()
-    for line in compare(args.linux.read_text(), args.haiku.read_text()):
-        print(line)
+    try:
+        base = args.haiku.read_text()
+        lines = list(compare(args.linux.read_text(), base))
+        if args.experimental:
+            lines.extend(compare_variants(base, args.experimental.read_text()))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(*lines, sep='\n')
