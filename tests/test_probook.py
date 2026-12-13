@@ -1,4 +1,6 @@
 import json
+import io
+from contextlib import redirect_stdout
 import os
 from pathlib import Path
 import subprocess
@@ -41,7 +43,7 @@ class Release(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'release.json'
             path.write_text(json.dumps(self.lock))
-            with mock.patch.object(pb, 'LOCK', path), mock.patch.object(
+            with redirect_stdout(io.StringIO()), mock.patch.object(pb, 'LOCK', path), mock.patch.object(
                 pb, 'latest', return_value={**self.lock, 'source': 'a' * 40}
             ), mock.patch.object(pb, 'prepare', side_effect=ValueError), mock.patch(
                 'sys.argv', ['probook.py', 'update']
@@ -71,7 +73,8 @@ class Report(unittest.TestCase):
                 cmd.write_text('#!/bin/sh\n' + script + '\n')
                 cmd.chmod(0o755)
             env = dict(os.environ, HOME=tmp, PATH=tmp + ':' + os.environ['PATH'])
-            subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env, check=True)
+            subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env,
+                           stdout=subprocess.PIPE, check=True)
             report = next(desktop.iterdir()).read_text()
             for key in ['8086:2723', '1234:abcd', 'PNP0C50']:
                 self.assertIn(key, report)
