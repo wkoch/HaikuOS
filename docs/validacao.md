@@ -11,6 +11,25 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 5. Abra **ProBook** no menu de aplicativos ou em `/boot/system/apps/ProBook`. Salve o relatório pelo botão ou pelo comando `probook-report`. Copie o arquivo da área de trabalho para outra mídia antes de desligar. Revise-o antes de compartilhar.
 6. Se faltar toque ou touchpad, procure `PNP0C50` no relatório e compare com **probook-i2c.img** em outro pendrive. Use um de cada vez. Em caso de travamento ou regressão, volte ao primeiro. O driver experimental pode afetar qualquer dispositivo HID sobre I²C compatível.
 
+## Comparação com o Linux
+
+No Linux do ProBook, execute na raiz do repositório, sem sudo. Desconecte periféricos desnecessários para reduzir diferenças entre as coletas.
+
+```bash
+mkdir -p reports
+bash tools/inventory.sh > reports/linux.txt
+```
+
+Copie o relatório criado pelo aplicativo no Haiku para `reports/haiku.txt`. Depois de voltar ao Linux, rode o comparador local.
+
+```bash
+python3 tools/compare.py reports/linux.txt reports/haiku.txt
+```
+
+O inventário consulta sysfs e, quando disponível, o codec HDA em /proc. Registra também drivers usados no Linux, IDs de subsistema PCI e identificadores ACPI, HID e I²C. Não lê eventos do teclado nem solicita privilégios. Revise os dados antes de compartilhar. A pasta `reports/` fica fora do Git.
+
+O comparador indica IDs presentes e ausentes. Ele não separa dispositivos idênticos. Um ID PCI também pode coincidir com um USB na saída do listdev. Uma ausência pode indicar falha de enumeração, dispositivo desativado ou diferença entre os relatórios. Se usar ambas as imagens, guarde os relatórios com nomes diferentes e compare cada um com o mesmo inventário.
+
 ## Critérios para uso diário
 
 Anote para cada item a imagem, a revisão, o resultado, o que fez e qualquer falha. Todos os testes físicos abaixo estão pendentes.

@@ -6,6 +6,8 @@ Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/sho
 
 ## Primeiro teste
 
+No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
+
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
 | Arquivo em `out/media/` | Conteúdo |
