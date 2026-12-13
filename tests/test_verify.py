@@ -24,6 +24,25 @@ class BootResults(unittest.TestCase):
 
 
 class Media(unittest.TestCase):
+    def test_new_build_has_no_stale_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            manifest = out / 'release.json'
+            manifest.write_text('{}')
+            for version in (1, 2):
+                package = out / f'probook_tools-{version}.hpkg'
+                package.write_bytes(b'package')
+                image = out / 'probook.img'
+                image.write_text(str(version))
+                verify.media.save_media([image, package], manifest, out)
+            old = next(out.glob('previous-*/media'))
+            self.assertEqual((old / 'probook.img').read_text(), '1')
+            self.assertTrue((old / 'probook_tools-1.hpkg').exists())
+            current = out / 'media'
+            self.assertEqual((current / 'probook.img').read_text(), '2')
+            self.assertFalse((current / 'probook_tools-1.hpkg').exists())
+            self.assertTrue((current / 'probook_tools-2.hpkg').exists())
+
     def test_only_complete_matching_builds(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

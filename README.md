@@ -1,6 +1,6 @@
 # Haiku no HP ProBook x360 435 G7
 
-Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++ e um driver HID sobre I²C opcional.
+Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C e um teclado virtual PT-BR.
 
 **Estado experimental.** As duas imagens iniciaram com UEFI em QEMU. O painel abriu e o relatório foi gerado em ambas. Falta testar no ProBook real. Mantenha o sistema atual até validar o hardware e restaurar um backup de teste.
 
@@ -13,39 +13,50 @@ Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haik
 | Arquivo em `out/media/` | Conteúdo |
 | --- | --- |
 | `probook.img` | Haiku oficial com o pacote `probook_tools`. Mantém os drivers de fábrica do Haiku. |
-| `probook-i2c.img` | Adiciona o pacote experimental `probook_i2c` para comparar o comportamento do touchpad e da tela. |
+| `probook-i2c.img` | Inclui `probook_i2c` e `probook_teclado`. O teclado virtual fica oculto até você abri-lo. |
 | `*.hpkg` | Pacotes nativos compilados para a base indicada em `release.json`. |
-| `SHA256SUMS` | Somas das duas imagens modificadas e dos dois pacotes locais. |
+| `SHA256SUMS` | Somas das duas imagens modificadas e dos três pacotes locais. |
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 
+## Digitação no modo tablet
+
+Na imagem experimental, abra **Teclado** no menu de aplicativos ou em `/boot/system/apps/Teclado`. Toque no campo de texto desejado. O teclado flutua sobre as janelas e mantém o foco no aplicativo. **Shift** vale para a próxima tecla, **Mover** alterna entre as bordas superior e inferior e **Fechar** oculta o teclado. Os acentos e o ç têm teclas próprias.
+
+![Teclado virtual PT-BR executado no Haiku](docs/teclado.png)
+
+O teclado é um pacote separado. Para usá-lo no Haiku instalado sem o driver experimental, coloque apenas `probook_teclado-*.hpkg` em `/boot/system/packages/` e reinicie. Use a versão x86_64 correspondente à base testada. O complemento roda no servidor de entrada do Haiku. Ele recebe cliques e toques reconhecidos pelo sistema. Não ativa o sensor de rotação nem desliga o teclado físico ao dobrar a tela.
+
 ## Gerar as imagens no Linux
 
-Use Python 3.11 ou superior, Git e curl. Para montar as imagens, use QEMU x86_64, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para a VM. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl qemu-system-x86 ovmf mtools dosfstools`.
+Use Python 3.11 ou superior, Git e curl. Para montar as imagens, use QEMU x86_64, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 4 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl qemu-system-x86 ovmf mtools dosfstools`.
 
 ```bash
 git clone https://github.com/wkoch/HaikuOS.git
 cd HaikuOS
 python3 -m unittest discover -s tests -v
 python3 tools/probook.py images
-(cd out/media && sha256sum -c SHA256SUMS)
+python3 tools/probook.py verify
 ```
 
 A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO e o código antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
 
-O cache fica em `~/.cache/haiku-probook/`. O diretório `out/` é gerado e pode ser sobrescrito. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
+O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação na variante experimental. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
+
+O cache fica em `~/.cache/haiku-probook/`. Ao recompilar, a mídia anterior é movida para `out/previous-*/media/`. Cada conjunto ocupa cerca de 2,8 GB. Remova os antigos quando não precisar deles. O kit e os logs de teste em `out/` são regenerados. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
 
 ## Atualizar o projeto
 
-A [rotina do GitHub Actions](.github/workflows/haiku.yml) testa as ferramentas e reaplica os patches a cada push. Às segundas-feiras e na execução manual também procura uma base nova e mostra o diff no resumo da execução. O fluxo tem permissão apenas de leitura. Ele não instala versões no notebook nem faz merge automático.
+A [rotina do GitHub Actions](.github/workflows/haiku.yml) testa as ferramentas e reaplica os patches a cada push. Às segundas-feiras e na execução manual também procura uma base nova e mostra o diff no resumo da execução. Quando detecta uma mudança, compila a nova base e executa os quatro testes de boot. Para repetir mesmo sem mudança, abra [Actions → Haiku x86_64](https://github.com/wkoch/HaikuOS/actions/workflows/haiku.yml), escolha **Run workflow** e marque a opção de compilar e inicializar as imagens. Após o sucesso, o artefato `probook-x86_64` guarda por sete dias os pacotes HPKG, as somas e o manifesto. As imagens completas ficam fora do GitHub. O fluxo não altera a branch principal nem instala nada no notebook.
 
 ```bash
 python3 tools/probook.py check
 python3 tools/probook.py update
 git diff -- release.json
 python3 tools/probook.py images
+python3 tools/probook.py verify
 ```
 
 - `check` retorna 0 para a versão atual, 2 quando há atualização e 1 em caso de erro. A detecção usa o arquivo x86_64 anunciado pelo Haiku, evitando branches de pré-lançamento.

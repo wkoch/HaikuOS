@@ -11,6 +11,12 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 5. Abra **ProBook** no menu de aplicativos ou em `/boot/system/apps/ProBook`. Salve o relatório pelo botão ou pelo comando `probook-report`. Copie o arquivo da área de trabalho para outra mídia antes de desligar. Revise-o antes de compartilhar.
 6. Se faltar toque ou touchpad, procure `PNP0C50` no relatório e compare com **probook-i2c.img** em outro pendrive. Use um de cada vez. Em caso de travamento ou regressão, volte ao primeiro. O driver experimental pode afetar qualquer dispositivo HID sobre I²C compatível.
 
+## Teclado virtual
+
+Na imagem experimental, abra **Teclado** e toque em um documento vazio no StyledEdit. Digite “Ação”, apague uma letra e corrija. Confira Shift, espaço, setas, Enter e os controles Mover e Fechar. Repita com a tela dobrada. Se o mouse funcionar e o dedo não, anote separadamente os resultados. O teclado de tela usa os eventos já entregues pelo Haiku.
+
+O aplicativo e o complemento de entrada ficam no pacote `probook_teclado`. Para desfazer sua instalação em disco, retire o pacote de `system/packages` e reinicie. Caso a entrada pare de funcionar, inicialize pela imagem básica e mova o pacote do volume instalado para uma pasta de reserva. Nunca remova os pacotes originais do Haiku.
+
 ## Comparação com o Linux
 
 No Linux do ProBook, execute na raiz do repositório, sem sudo. Desconecte periféricos desnecessários para reduzir diferenças entre as coletas.

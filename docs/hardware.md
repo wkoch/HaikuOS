@@ -12,7 +12,7 @@ Configuração de referência da [HP Brasil](https://www.hp.com/br-pt/shop/probo
 | Áudio, câmera 720p | `hda` e `usb_webcam` | Codec, microfones, conector, áudio HDMI e formato de captura |
 | Bateria e tampa | `acpi_battery`, botões ACPI | Carga, autonomia, temperatura, suspensão e retomada |
 | USB-A, USB-C e microSD | USB e SDHCI | Controlador específico do leitor, carga e modos alternativos da USB-C |
-| Conversível e biometria | Nenhuma implementação específica neste projeto | Sensor de rotação, modo tablet, caneta se presente, leitor de digitais e autenticação |
+| Conversível e biometria | Teclado de tela PT-BR no pacote opcional `probook_teclado` | Sensor de rotação, modo tablet, caneta se presente, leitor de digitais e autenticação |
 
 Os manifestos de [pacote](https://github.com/haiku/haiku/blob/r1beta6/build/jam/packages/Haiku) e [imagem](https://github.com/haiku/haiku/blob/r1beta6/build/jam/images/definitions/regular) permitem auditar os drivers. A presença de código ou firmware não comprova suporte físico.
 
@@ -29,3 +29,9 @@ O módulo usa a leitura periódica do driver original. Não implementa multitoqu
 ## Registro do primeiro teste
 
 Em QEMU Q35 com KVM, OVMF, dois processadores virtuais e 2 GB de RAM, as duas imagens chegaram ao desktop, abriram o painel e geraram relatórios. Confirmamos `i2c_hid` na pasta de drivers somente na segunda. A VM usou framebuffer e não informou brilho. Nenhum dispositivo HID sobre I²C físico foi exercitado. Não houve instalação em SSD.
+
+## Testes da versão 0.2.0
+
+O comando `python3 tools/probook.py verify` usa o mesmo arquivo de imagem por dois barramentos distintos. Em cada boot, confere a origem de /boot dentro da VM, a composição da imagem e o relatório nativo. A variante experimental também recebe cliques de um tablet USB emulado no teclado de tela. O teste digita “Açãx”, apaga o x, digita “o” e pressiona Enter e verifica se o Terminal recebeu “Ação”. Isso testa o caminho entre o apontador, o teclado virtual e o servidor de entrada.
+
+O teste NVMe inicia a imagem em um disco emulado. Ele não realiza uma instalação no SSD nem verifica o controlador, o firmware ou o painel tátil da HP.

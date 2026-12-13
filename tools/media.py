@@ -47,6 +47,31 @@ def tools(cache):
     return firmware.resolve(), mcopy
 
 
+def save_media(artifacts, manifest, out):
+    # Assemble everything on the destination filesystem before replacing a build.
+    # Leave the previous set intact, including files added by the user.
+    dest = out / 'media'
+    sums = ''.join(f'{sha256(path)}  {path.name}\n' for path in artifacts)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        ready = Path(tmp) / 'media'
+        ready.mkdir()
+        for path in artifacts:
+            shutil.move(path, ready / path.name)
+        (ready / 'SHA256SUMS').write_text(sums)
+        shutil.copyfile(manifest, ready / 'release.json')
+        if not dest.exists():
+            ready.rename(dest)
+            return
+        previous = Path(tempfile.mkdtemp(prefix='previous-', dir=out)) / 'media'
+        dest.rename(previous)
+        try:
+            ready.rename(dest)
+        except OSError:
+            previous.rename(dest)
+            raise
+        print('Mídia anterior preservada em', previous)
+
+
 def build(base, kit, cache, out):
     firmware, mcopy = tools(cache)
     # QEMU only sees four newly created regular files, never host disks.
@@ -96,12 +121,5 @@ def build(base, kit, cache, out):
         if {path.name.split('-')[0] for path in packages} != {
                 'probook_tools', 'probook_i2c', 'probook_teclado'} or len(packages) != 3:
             raise RuntimeError('Faltam pacotes na imagem de compilação')
-        artifacts = variants + packages
-        sums = ''.join(f'{sha256(path)}  {path.name}\n' for path in artifacts)
-        dest = out / 'media'
-        dest.mkdir(exist_ok=True)
-        for path in artifacts:
-            shutil.move(path, dest / path.name)
-        (dest / 'SHA256SUMS').write_text(sums)
-        shutil.copyfile(kit / 'release.json', dest / 'release.json')
-        print(dest)
+        save_media(variants + packages, kit / 'release.json', out)
+        print(out / 'media')
