@@ -7,7 +7,10 @@ import subprocess
 import tempfile
 import time
 
-from probook import sha256
+if __package__:
+    from .probook import sha256
+else:
+    from probook import sha256
 
 
 def key(monitor, name):
@@ -20,20 +23,20 @@ def key(monitor, name):
         pass
 
 
-def launch(monitor):
+def launch(monitor, script):
     # FirstBootPrompt defaults to Try Haiku. Use Tracker's type-ahead search.
     key(monitor, 'ret')
     time.sleep(6)
     codes = {' ': 'spc', '.': 'dot', '/': 'slash', '-': 'minus', ';': 'semicolon'}
     for line in ['haiku', 'system', 'apps', 'terminal',
-                 'mountvolume probook; bash /probook/guest.sh --disposable-vm bootstrap']:
+                 'mountvolume probook; bash /probook/' + script]:
         for c in line:
             key(monitor, codes.get(c, c))
         key(monitor, 'ret')
         time.sleep(1)
 
 
-def build(base, kit, cache, out):
+def tools(cache):
     firmware = Path(os.getenv('OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd'))
     if not firmware.is_file():
         raise RuntimeError('Defina OVMF_CODE com o caminho do firmware UEFI OVMF.')
@@ -41,6 +44,11 @@ def build(base, kit, cache, out):
     for name in ['qemu-system-x86_64', mcopy, 'mkfs.fat']:
         if not shutil.which(name):
             raise RuntimeError('Ferramenta ausente: ' + name)
+    return firmware.resolve(), mcopy
+
+
+def build(base, kit, cache, out):
+    firmware, mcopy = tools(cache)
     # QEMU only sees four newly created regular files, never host disks.
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         work = Path(tmp)
@@ -68,7 +76,7 @@ def build(base, kit, cache, out):
                 with socket.socket(socket.AF_UNIX) as mon:
                     mon.connect(str(work / 'monitor'))
                     mon.settimeout(.01)
-                    launch(mon)
+                    launch(mon, 'guest.sh --disposable-vm bootstrap')
                     try:
                         vm.wait(timeout=120 if kvm else 600)
                     except subprocess.TimeoutExpired:
@@ -85,7 +93,8 @@ def build(base, kit, cache, out):
             raise RuntimeError(log.read_text()[-1800:])
         subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)
         packages = sorted(work.glob('*.hpkg'))
-        if len(packages) != 2:
+        if {path.name.split('-')[0] for path in packages} != {
+                'probook_tools', 'probook_i2c', 'probook_teclado'} or len(packages) != 3:
             raise RuntimeError('Faltam pacotes na imagem de compilação')
         artifacts = variants + packages
         sums = ''.join(f'{sha256(path)}  {path.name}\n' for path in artifacts)

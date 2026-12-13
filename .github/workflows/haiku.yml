@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_images:
+        description: Compilar e inicializar as imagens via USB e NVMe emulados
+        required: false
+        type: boolean
+        default: false
   schedule:
     - cron: '17 12 * * 1'
 
@@ -12,7 +18,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,10 +29,12 @@ jobs:
           for f in native/*.sh native/probook-report tools/*.sh; do bash -n "$f"; done
           python3 tools/probook.py prepare
       - name: Testar atualização contra a versão publicada
+        id: candidate
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           python3 tools/probook.py update
           if ! git diff --quiet -- release.json; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
             echo '### Nova base disponível' >> "$GITHUB_STEP_SUMMARY"
             echo 'Revise o diff abaixo e execute `python3 tools/probook.py update` localmente.' >> "$GITHUB_STEP_SUMMARY"
             echo '```diff' >> "$GITHUB_STEP_SUMMARY"
@@ -34,3 +42,28 @@ jobs:
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             echo "::notice::Nova base do Haiku disponível. Os patches foram reaplicados."
           fi
+      - name: Compilar e testar a base candidata em QEMU
+        if: inputs.verify_images || steps.candidate.outputs.changed == 'true'
+        env:
+          BOOT_WAIT: '24'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools acl
+          test -c /dev/kvm || { echo "::error::Runner sem KVM"; exit 1; }
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          python3 tools/probook.py images
+          python3 tools/probook.py verify
+          echo '### Imagens inicializadas por USB e NVMe em QEMU' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Os testes virtuais não validam o hardware físico do notebook.' >> "$GITHUB_STEP_SUMMARY"
+          (cd out/media && sha256sum *.hpkg > HPKG-SHA256SUMS)
+      - name: Guardar pacotes verificados por sete dias
+        if: inputs.verify_images || steps.candidate.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probook-x86_64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            out/media/*.hpkg
+            out/media/HPKG-SHA256SUMS
+            out/media/release.json

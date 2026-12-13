@@ -125,7 +125,7 @@ def prepare(lock):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['check', 'update', 'prepare', 'iso', 'images'])
+    parser.add_argument('command', choices=['check', 'update', 'prepare', 'iso', 'images', 'verify'])
     args = parser.parse_args()
     lock = validate(json.loads(LOCK.read_text()))
     if args.command in ('check', 'update'):
@@ -143,6 +143,9 @@ def main():
         print(prepare(lock))
     elif args.command == 'iso':
         print(iso(lock))
+    elif args.command == 'verify':
+        import verify
+        verify.run(lock, CACHE, OUT)
     else:
         import media
         media.build(iso(lock), prepare(lock), CACHE, OUT)

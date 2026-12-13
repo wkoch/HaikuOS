@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.1.0-1
+version=0.2.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -49,3 +49,12 @@ if [[ ${1:-} == --i2c ]]; then
     cp NOTICE "$drv/documentation/probook_i2c/"
     package_dir probook_i2c "Driver HID sobre I2C experimental para o ProBook"
 fi
+
+keyboard="$work/probook_teclado"
+mkdir -p "$keyboard/apps" "$keyboard/add-ons/input_server/devices" \
+    "$keyboard/data/deskbar/menu/Applications"
+g++ -std=c++17 -Wall -Wextra -O2 -DLAUNCHER Teclado.cpp -lbe -o "$keyboard/apps/Teclado"
+g++ -std=c++17 -Wall -Wextra -O2 -fPIC -shared Teclado.cpp -lbe \
+    -o "$keyboard/add-ons/input_server/devices/probook_keyboard"
+ln -s ../../../../apps/Teclado "$keyboard/data/deskbar/menu/Applications/Teclado"
+package_dir probook_teclado "Teclado virtual em português para o modo tablet"

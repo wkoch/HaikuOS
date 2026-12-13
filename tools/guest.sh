@@ -39,6 +39,8 @@ for port in 2 3; do
     if [[ $port == 3 ]]; then
         cp probook_i2c-*.hpkg "$packages/"
         cmp probook_i2c-*.hpkg "$packages"/probook_i2c-*.hpkg
+        cp probook_teclado-*.hpkg "$packages/"
+        cmp probook_teclado-*.hpkg "$packages"/probook_teclado-*.hpkg
     fi
     sync
     unmount "$dir"
