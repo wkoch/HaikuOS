@@ -2,6 +2,8 @@
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <Screen.h>
+#include <Roster.h>
+#include <TextControl.h>
 #include <StringView.h>
 #include <View.h>
 #include <Window.h>
@@ -11,7 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-enum { kReset = 1001, kDim, kBright, kReport };
+enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord };
 
 // The input server can deliver touch, pen and mouse through the same API.
 class Targets : public BView {
@@ -64,7 +66,7 @@ private:
 
 class Panel : public BWindow {
 public:
-    Panel() : BWindow(BRect(0, 0, 538, 398), "ProBook x360 435 G7",
+    Panel() : BWindow(BRect(0, 0, 568, 492), "ProBook x360 435 G7",
         B_TITLED_WINDOW, B_QUIT_ON_WINDOW_CLOSE | B_AUTO_UPDATE_SIZE_LIMITS)
     {
         BScreen screen(this);
@@ -83,6 +85,11 @@ public:
                 .Add(new BButton("Brilho −", new BMessage(kDim)))
                 .Add(new BButton("Brilho +", new BMessage(kBright)))
             .End()
+            .AddGroup(B_HORIZONTAL, 8)
+                .Add(new BButton("Ativar ABNT2", new BMessage(kABNT)))
+                .Add(new BButton("Abrir gravador", new BMessage(kRecord)))
+            .End()
+            .Add(sample)
             .Add(status)
             .Add(new BButton("Salvar relatório na Área de Trabalho", new BMessage(kReport)));
         Brightness(0);
@@ -95,6 +102,20 @@ public:
             case kReset: targets->Reset(); break;
             case kDim: Brightness(-0.1f); break;
             case kBright: Brightness(0.1f); break;
+            case kABNT:
+                if (system("/boot/system/bin/probook-abnt2") == 0) {
+                    status->SetText("ABNT2 aplicado. Teste os acentos no campo acima.");
+                    sample->MakeFocus(true);
+                } else
+                    status->SetText("Selecione Brazilian (ABNT2) em Keymap.");
+                break;
+            case kRecord: {
+                status_t result = be_roster->Launch("application/x-vnd.Haiku-SoundRecorder");
+                status->SetText(result == B_OK || result == B_ALREADY_RUNNING
+                    ? "Grave alguns segundos de voz e reproduza o resultado."
+                    : "Abra /boot/system/apps/SoundRecorder.");
+                break;
+            }
             case kReport:
                 status->SetText(system("/boot/system/bin/probook-report") == 0
                     ? "Relatório salvo em Desktop. Revise antes de compartilhar."
@@ -125,6 +146,7 @@ private:
         status->SetText(text);
     }
 
+    BTextControl* sample = new BTextControl("Teste de teclado", "Digite  ação  café  ?  /", "", nullptr);
     Targets* targets = new Targets();
     BStringView* status = new BStringView("estado", "");
 };

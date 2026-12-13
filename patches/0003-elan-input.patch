@@ -1,0 +1,270 @@
+--- a/hid_shared/HIDReport.h
++++ b/hid_shared/HIDReport.h
+@@ -6,6 +6,7 @@
+ #define HID_REPORT_H
+ 
+ #include "HIDParser.h"
++#include "ProBookPackets.h"
+ #include "util/Vector.h"
+ 
+ 
+@@ -22,6 +23,9 @@
+ class HIDReportItem;
+ 
+ class HIDReport {
++	friend class HIDDevice;
++	ProBookELAN::Queue fPending;
++
+ public:
+ 								HIDReport(HIDParser *parser, uint8 type,
+ 									uint8 id);
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -227,27 +227,17 @@
+ status_t
+ HIDReport::WaitForReport(bigtime_t timeout)
+ {
+-	while (atomic_get(&fBusyCount) != 0)
+-		snooze(1000);
+-
+-	ConditionVariableEntry conditionVariableEntry;
+-	fConditionVariable.Add(&conditionVariableEntry);
+-	status_t result = fParser->Device()->MaybeScheduleTransfer(this);
+-	if (result != B_OK) {
+-		TRACE_ALWAYS("scheduling transfer failed\n");
+-		return result;
+-	}
+-
+-	result = conditionVariableEntry.Wait(B_RELATIVE_TIMEOUT | B_CAN_INTERRUPT, timeout);
+-	TRACE("waiting for report returned with result: %s\n", strerror(result));
+-	if (result != B_OK)
+-		return result;
+-
+-	if (fReportStatus != B_OK)
+-		return fReportStatus;
+-
+-	atomic_add(&fBusyCount, 1);
+-	return B_OK;
++	// The I2C transfer runs synchronously. The mouse/tablet handlers retry
++	// B_BUSY, checking close and removal in between attempts.
++	if (atomic_test_and_set(&fBusyCount, 1, 0) == 0) {
++		status_t status = fParser->Device()->MaybeScheduleTransfer(this);
++		if (status == B_OK)
++			return B_OK;
++		atomic_set(&fBusyCount, 0);
++		if (status != B_BUSY)
++			return status;
++	}
++	return snooze(3000) == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
+ }
+ 
+ 
+--- a/hid_shared/ProtocolHandler.cpp
++++ b/hid_shared/ProtocolHandler.cpp
+@@ -93,8 +93,7 @@
+ 		// like a keyboard with built-in touchpad, but allows multiple
+ 		// alternative configurations like a tablet that works as either
+ 		// regular (relative) mouse, or (absolute) tablet?
+-		KeyboardProtocolHandler::AddHandlers(device, *collection, handlerList);
+-		JoystickProtocolHandler::AddHandlers(device, *collection, handlerList);
++		// This build handles ELAN pointing devices only.
+ 		MouseProtocolHandler::AddHandlers(device, *collection, handlerList);
+ 		TabletProtocolHandler::AddHandlers(device, *collection, handlerList);
+ 	}
+--- a/hid_shared/ProtocolHandler.h
++++ b/hid_shared/ProtocolHandler.h
+@@ -18,6 +18,7 @@
+ 
+ class ProtocolHandler {
+ public:
++	int32 fDelivered = 0;
+ 								ProtocolHandler(HIDDevice *device,
+ 									const char *basePath,
+ 									size_t ringBufferSize);
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -11,6 +11,7 @@
+ 
+ #include "HIDParser.h"
+ #include "I2CHIDProtocol.h"
++#include "ProBookInput.h"
+ 
+ 
+ class ProtocolHandler;
+@@ -18,6 +19,8 @@
+ 
+ class HIDDevice {
+ public:
++	void Snapshot(ProBookStats& stats);
++
+ 								HIDDevice(uint16 descriptorAddress, i2c_device_interface* i2c,
+ 									i2c_device i2cCookie);
+ 								~HIDDevice();
+@@ -40,6 +43,9 @@
+ 			ProtocolHandler *	ProtocolHandlerAt(uint32 index) const;
+ 
+ private:
++	int32 fReads = 0, fErrors = 0, fEmpty = 0;
++	int32 fInvalid = 0, fPackets = 0, fDropped = 0;
++	void PollInput();
+ #if 0
+ 	static	void				_TransferCallback(void *cookie,
+ 									status_t status, void *data,
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -125,6 +125,15 @@
+ 		return;
+ 	}
+ 
++	for (uint32 i = 0; i < fParser.CountReports(HID_REPORT_TYPE_INPUT); i++) {
++		HIDReport* report = fParser.ReportAt(HID_REPORT_TYPE_INPUT, i);
++		if (report == NULL || report->ReportSize() > fDescriptor.wMaxInputLength
++			|| !report->fPending.Init(report->ReportSize())) {
++			fStatus = B_BAD_DATA;
++			return;
++		}
++	}
++
+ 	// Preserve the firmware's default input mode. Reading the input
+ 	// register does not fetch a feature report and cannot justify SET_REPORT.
+ 	ProtocolHandler::AddHandlers(*this, fProtocolHandlerList,
+@@ -188,42 +197,74 @@
+ }
+ 
+ 
+-status_t
+-HIDDevice::MaybeScheduleTransfer(HIDReport *report)
++void
++HIDDevice::Snapshot(ProBookStats& stats)
++{
++	stats.product = fDescriptor.wProductID;
++	stats.reads = atomic_get(&fReads);
++	stats.errors = atomic_get(&fErrors);
++	stats.empty = atomic_get(&fEmpty);
++	stats.invalid = atomic_get(&fInvalid);
++	stats.packets = atomic_get(&fPackets);
++	stats.dropped = atomic_get(&fDropped);
++}
++
++
++void
++HIDDevice::PollInput()
++{
++	// Read the input stream directly. Descriptor reads still use register
++	// addresses. No GPIO interrupt is available to this driver.
++	atomic_add(&fReads, 1);
++	status_t status = _FetchBuffer(NULL, 0, fTransferBuffer,
++		fDescriptor.wMaxInputLength);
++	if (status != B_OK) {
++		atomic_add(&fErrors, 1);
++		fTransferLastschedule = system_time() + 50000;
++		return;
++	}
++
++	uint8 id = 0;
++	const uint8* payload = NULL;
++	size_t length = 0;
++	ProBookELAN::Result result = ProBookELAN::Decode(fTransferBuffer,
++		fDescriptor.wMaxInputLength, fParser.UsesReportIDs(), id, payload, length);
++	if (result == ProBookELAN::Result::Empty) {
++		atomic_add(&fEmpty, 1);
++		return;
++	}
++	HIDReport* target = fParser.FindReport(HID_REPORT_TYPE_INPUT, id);
++	bool dropped = false;
++	if (result != ProBookELAN::Result::Data || target == NULL
++		|| !target->fPending.Push(payload, length, dropped)) {
++		atomic_add(&fInvalid, 1);
++		return;
++	}
++	atomic_add(&fPackets, 1);
++	if (dropped)
++		atomic_add(&fDropped, 1);
++}
++
++
++status_t
++HIDDevice::MaybeScheduleTransfer(HIDReport* report)
+ {
+ 	if (fRemoved)
+-		return ENODEV;
+-
+-	if (atomic_get_and_set(&fTransferScheduled, 1) != 0) {
+-		// someone else already caused a transfer to be scheduled
+-		return B_OK;
+-	}
+-
+-	status_t status = _FetchBuffer((uint8*)&fDescriptor.wInputRegister,
+-		sizeof(fDescriptor.wInputRegister), fTransferBuffer, fDescriptor.wMaxInputLength);
+-	if (status != B_OK) {
+-		atomic_set(&fTransferScheduled, 0);
+-		ERROR("failed to fetch HID report\n");
+-		return status;
+-	}
+-
+-	uint16 actualLength = fTransferBuffer[0] | (fTransferBuffer[1] << 8);
+-
+-	if (actualLength <= 2 || actualLength == 0xffff
+-		|| actualLength > fDescriptor.wMaxInputLength)
+-		actualLength = 0;
+-	else
+-		actualLength -= 2;
+-
+-	if (actualLength == 0)
+-		snooze(8000);
++		return B_DEV_NOT_READY;
++	if (atomic_test_and_set(&fTransferScheduled, 1, 0) != 0)
++		return B_BUSY;
++
++	// A different handler may have read this report while waiting for its
++	// own ID. The active payload remains separate until DoneProcessing().
++	uint8* data = report->fPending.Pop();
++	if (data == NULL && system_time() >= fTransferLastschedule) {
++		fTransferLastschedule = system_time() + 8000;
++		PollInput();
++		data = report->fPending.Pop();
++	}
++	report->fCurrentReport = data;
+ 	atomic_set(&fTransferScheduled, 0);
+-
+-	fParser.SetReport(status,
+-		(uint8*)((addr_t)fTransferBuffer + 2), actualLength);
+-
+-	return B_OK;
+-
++	return data != NULL ? B_OK : B_BUSY;
+ }
+ 
+ 
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -15,6 +15,8 @@
+ #include "DeviceList.h"
+ #include "Driver.h"
+ #include "ProBookELAN.h"
++#include <kernel.h>
++#include <keyboard_mouse_driver.h>
+ #include "HIDDevice.h"
+ #include "ProtocolHandler.h"
+ 
+@@ -216,8 +218,19 @@
+ 	device_cookie *cookie = (device_cookie *)_cookie;
+ 
+ 	TRACE("control(%p, %" B_PRIu32 ", %p, %" B_PRIuSIZE ")\n", cookie, op, buffer, length);
+-	return cookie->handler->Control(&cookie->cookie, op, buffer, length);
++	if (op == kProBookStats) {
++		if (length != sizeof(ProBookStats) || !IS_USER_ADDRESS(buffer))
++			return B_BAD_VALUE;
++		ProBookStats stats = {};
++		cookie->handler->Device()->Snapshot(stats);
++		stats.delivered = atomic_get(&cookie->handler->fDelivered);
++		return user_memcpy(buffer, &stats, sizeof(stats));
++	}
++	status_t status = cookie->handler->Control(&cookie->cookie, op, buffer, length);
++	if (op == MS_READ && status == B_OK)
++		atomic_add(&cookie->handler->fDelivered, 1);
++	return status;
+ }
+ 
+ 
+ static status_t

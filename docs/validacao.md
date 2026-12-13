@@ -13,6 +13,19 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
+## Teste dirigido da versão 0.4.0
+
+Se já testou a imagem experimental 0.3.0, basta regravar **probook-i2c.img** da versão 0.4.0. Inicie com *Try Haiku* e abra **ProBook**. Deixe um mouse USB disponível.
+
+1. Clique em **Ativar ABNT2** e digite `ação café / ?` no campo do painel. O botão troca o mapa do usuário atual e pode substituir personalizações. Para voltar ao mapa anterior, selecione-o nas preferências de teclado. A troca também está disponível pelo comando `probook-abnt2`. O campo de teste não é gravado no relatório.
+2. Salve um relatório antes de tocar nas superfícies. Mova um dedo no touchpad e faça um clique. Depois toque nos alvos da tela, sem usar o mouse para marcá-los. Anote separadamente o que respondeu.
+3. Use **Abrir gravador**. Inicie uma gravação curta, fale, pare e reproduza. Se não houver sinal, verifique a entrada e o volume de gravação nas preferências de mídia. Basta informar o resultado, sem compartilhar o áudio.
+4. Faça uma busca no Bluetooth, deixe a janela aberta e salve o segundo relatório. Guarde ambos fora do pendrive de boot e identifique a ordem. A saída de `probook-input` também permite consultar os contadores no Terminal.
+
+Os campos `reads`, `errors`, `empty`, `invalid`, `packets` e `dropped` contam tentativas, erros de transporte, leituras sem dados, pacotes inválidos, pacotes válidos e descartes. São acumulados por dispositivo desde a inicialização do driver. Não some as linhas que repetem o mesmo produto. `delivered` indica quantas leituras de movimento foram entregues por aquele caminho. Uma entrega não garante deslocamento do ponteiro. O relatório só registra contagens, sem coordenadas nem teclas.
+
+O relatório verifica se o processo `bluetooth_server` foi observado e lista os caminhos em `/dev/bluetooth/h2`. Isso não testa pareamento. O campo `keymap` compara o arquivo de mapa salvo com os originais do Haiku. Mapas personalizados ou ausentes aparecem como `other_or_default`.
+
 ## Teclado virtual
 
 Na imagem experimental, abra **Teclado** e toque em um documento vazio no StyledEdit. Digite “Ação”, apague uma letra e corrija. Confira Shift, espaço, setas, Enter e os controles Mover e Fechar. Repita com a tela dobrada. Se o mouse funcionar e o dedo não, anote separadamente os resultados. O teclado de tela usa os eventos já entregues pelo Haiku.
@@ -48,7 +61,7 @@ O sinal `+` indica um driver ou caminho que só aparece no segundo relatório. O
 
 ## Critérios para uso diário
 
-Anote para cada item a imagem, a revisão, o resultado, o que fez e qualquer falha. Todos os testes físicos abaixo estão pendentes.
+Anote para cada item a imagem, a revisão, o resultado, o que fez e qualquer falha. Registre novamente os itens que mudaram desde o último teste.
 
 | Item | O que verificar |
 | --- | --- |

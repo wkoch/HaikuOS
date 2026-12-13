@@ -1,5 +1,5 @@
 import unittest
-from tools.compare import compare, compare_variants
+from tools.compare import compare, compare_variants, input_status
 
 
 class Comparison(unittest.TestCase):
@@ -43,3 +43,13 @@ class VariantComparison(unittest.TestCase):
         for a, b in [(exp, base), (base, base), (base, exp.replace('r1', 'r2')), (base, '')]:
             with self.assertRaises(ValueError):
                 list(compare_variants(a, b))
+
+class InputCounters(unittest.TestCase):
+    def test_per_device_and_per_node(self):
+        data = ('ELAN /dev/input/mouse/i2c/0 04f3:312c reads=50 errors=1 empty=35 '
+                'invalid=0 packets=14 dropped=0 delivered=0')
+        self.assertIn('nenhuma entrega', next(input_status(data)))
+        self.assertIn('14 entregas', next(input_status(data.replace('delivered=0', 'delivered=14'))))
+        self.assertIn('nenhum pacote', next(input_status(data.replace('packets=14', 'packets=0'))))
+        self.assertIn('indisponíveis', next(input_status('ELAN /dev/input/tablet/i2c/0 unavailable')))
+        self.assertEqual(list(input_status(data + ' PRIVATE')), [])

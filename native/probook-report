@@ -24,9 +24,21 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         $2=="probook/elan" && $4 ~ /^(ELAN071B|ELAN2513)$/ {print $2, $4}
         $2=="device/driver" && $4 ~ /^[a-zA-Z0-9_./-]+$/ {print $4}' | sort -u
     echo "Dispositivos publicados"
-    for d in input audio graphics net power disk/nvme; do
+    for d in input audio graphics net power bluetooth/h2 disk/nvme; do
         if [ -d "/dev/$d" ]; then find "/dev/$d" ! -type d; fi
     done
+    echo "Diagnóstico de entrada"
+    if command -v probook-input >/dev/null; then
+        probook-input || echo "Contadores indisponíveis"
+    fi
+    map="$HOME/config/settings/Key_map"
+    if cmp -s "$map" '/boot/system/data/Keymaps/Brazilian (ABNT2)'; then
+        echo "keymap ABNT2"
+    elif cmp -s "$map" /boot/system/data/Keymaps/Portuguese; then
+        echo "keymap Portuguese"
+    else
+        echo "keymap other_or_default"
+    fi
     echo "Pacotes"
     for p in /system/packages/{haiku-,probook_,intel_wifi_firmwares-}*.hpkg; do
         if [ -f "$p" ]; then basename "$p"; fi

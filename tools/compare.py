@@ -16,6 +16,39 @@ def elan_status(linux, report):
         yield f'{hid}  ACPI {acpi}, registro do módulo experimental {marker}'
 
 
+def input_status(report):
+    """Describe observable counters without equating reads with physical input."""
+    for line in report.splitlines():
+        if line in ('keymap Portuguese', 'keymap ABNT2', 'keymap other_or_default'):
+            yield 'Mapa do teclado salvo  ' + line.split()[1]
+        if line in ('bluetooth_server running', 'bluetooth_server not_observed'):
+            yield 'Servidor Bluetooth  ' + ('observado' if line.endswith('running')
+                                            else 'não observado na coleta')
+        match = re.fullmatch(
+            r'ELAN (/dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5}) '
+            r'(?:unavailable|04f3:(2ad8|312c) reads=([0-9]+) errors=([0-9]+) '
+            r'empty=([0-9]+) invalid=([0-9]+) packets=([0-9]+) dropped=([0-9]+) '
+            r'delivered=([0-9]+))', line)
+        if not match:
+            continue
+        path, product, *counters = match.groups()
+        if product is None:
+            yield f'{path}  contadores indisponíveis'
+            continue
+        reads, errors, empty, invalid, packets, dropped, delivered = map(int, counters)
+        if delivered:
+            state = f'{delivered} entregas neste caminho'
+        elif packets:
+            state = 'pacotes no dispositivo, nenhuma entrega neste caminho'
+        elif not reads:
+            state = 'nenhuma tentativa de leitura'
+        else:
+            state = 'nenhum pacote válido recebido'
+        yield (f'{path}  04f3:{product}  {state} '
+               f'(leituras={reads}, erros={errors}, vazios={empty}, '
+               f'inválidos={invalid}, descartes={dropped})')
+
+
 def compare_variants(base, experimental):
     """Compare evidence from the two live boots on the same notebook."""
     def details(report, i2c):
@@ -65,6 +98,7 @@ def compare(linux, haiku):
             found = re.search(rf'^acpi/(hid|cid) {key}$', haiku, re.M)
             yield f'ACPI {key}  ' + ('presente' if found else 'ausente no relatório')
     yield from elan_status(linux, haiku)
+    yield from input_status(haiku)
     if 'PNP0C50' in linux and not re.search(r'^/dev/input/.*i2c', haiku, re.M | re.I):
         yield 'Verifique a enumeração I²C antes de testar o driver de entrada.'
     yield 'IDs iguais não comprovam funcionamento. O listdev também pode incluir USB.'
@@ -84,6 +118,7 @@ if __name__ == '__main__':
             experiment = args.experimental.read_text()
             lines.extend(compare_variants(base, experiment))
             lines.extend(elan_status(linux, experiment))
+            lines.extend(input_status(experiment))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(*lines, sep='\n')

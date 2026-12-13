@@ -1,0 +1,3 @@
+#!/bin/bash
+# Apply the built-in Brazilian layout only at the user's request.
+exec /boot/system/bin/keymap -l '/boot/system/data/Keymaps/Brazilian (ABNT2)'

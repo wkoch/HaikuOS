@@ -2,13 +2,13 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C e um teclado virtual PT-BR.
 
-**Estado experimental.** As duas imagens iniciaram com UEFI em QEMU. O painel abriu e o relatório foi gerado em ambas. Falta testar no ProBook real. Mantenha o sistema atual até validar o hardware e restaurar um backup de teste.
+**Estado experimental.** No [teste físico da versão 0.3.0](docs/hardware.md#teste-físico-da-versão-030), o ProBook iniciou em Full HD, reproduziu som e aceitou o mouse USB. Touchpad e tela tátil não responderam. A versão 0.4.0 atualiza o driver e os diagnósticos. Falta validá-la no HP. Mantenha o sistema atual até testar o hardware e a restauração do backup.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.3.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.4.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
@@ -20,6 +20,8 @@ Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haik
 | `SHA256SUMS` | Somas das duas imagens modificadas e dos três pacotes locais. |
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
+
+Na versão 0.4.0, **Ativar ABNT2** aplica o mapa brasileiro ao teclado físico do usuário atual. Use o campo do painel para testar `ação café`. **Abrir gravador** inicia o SoundRecorder para testar o microfone. Consulte o [roteiro da versão 0.4.0](docs/validacao.md#teste-dirigido-da-versão-040).
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 
@@ -45,7 +47,7 @@ python3 tools/probook.py verify
 
 A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO e o código antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
 
-O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação na variante experimental. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
+O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação ABNT2 nas duas variantes e o teclado virtual na experimental. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
 
 O cache fica em `~/.cache/haiku-probook/`. Ao recompilar, a mídia anterior é movida para `out/previous-*/media/`. Cada conjunto ocupa cerca de 2,8 GB. Remova os antigos quando não precisar deles. O kit e os logs de teste em `out/` são regenerados. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
 

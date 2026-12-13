@@ -26,7 +26,7 @@ jobs:
       - name: Testar ferramentas e preparar fontes
         run: |
           python3 -m unittest discover -s tests -v
-          for f in native/*.sh native/probook-report tools/*.sh; do bash -n "$f"; done
+          for f in native/*.sh native/probook-report native/probook-abnt2 tools/*.sh; do bash -n "$f"; done
           python3 tools/probook.py prepare
       - name: Testar atualização contra a versão publicada
         id: candidate

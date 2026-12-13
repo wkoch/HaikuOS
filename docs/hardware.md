@@ -18,7 +18,7 @@ Os manifestos de [pacote](https://github.com/haiku/haiku/blob/r1beta6/build/jam/
 
 ## Identificadores do equipamento testado no Linux
 
-Esta tabela resume os componentes úteis ao desenvolvimento. O inventário completo fica em `reports/` na máquina de trabalho. Os testes físicos com Haiku continuam pendentes.
+Esta tabela resume os componentes úteis ao desenvolvimento. O inventário completo fica em `reports/` na máquina de trabalho. Veja abaixo o resultado do primeiro teste físico completo da imagem experimental.
 
 | Componente | Evidência no Linux | Prioridade no primeiro boot |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Um [relato sobre o mesmo modelo](https://forums.linuxmint.com/viewtopic.php?p=27
 
 - O [primeiro patch](../patches/0001-i2c-probook.patch) corrige a leitura do descritor antes do reset, limita tamanhos e contagens, evita gravar descritores em /tmp e mantém o dispositivo ligado enquanto há usuários.
 - Desde a versão 0.3.0, o [segundo patch](../patches/0002-elan-probook.patch) exige o identificador compatível e um dos dois nomes ACPI. Antes de reiniciar o dispositivo, o [filtro](../native/ProBookELAN.h) confere se o descritor informa `04f3:312c` ou `04f3:2ad8`. Outros modelos com os mesmos IDs também podem ser selecionados.
-- O módulo preserva o modo de entrada escolhido pelo firmware. A leitura continua periódica, com uma pausa de 8 ms diante de um pacote vazio ou inválido. O módulo não implementa gestos multitoque, rotação ou suspensão.
+- O módulo preserva o modo de entrada escolhido pelo firmware. A leitura continua periódica. O módulo não implementa gestos multitoque, rotação ou suspensão.
 - O marcador `probook/elan` identifica o registro do dispositivo pelo módulo. Ele antecede a validação do descritor e a criação de um caminho de entrada. A presença do marcador não garante que a superfície responde.
 
 ## Registro do primeiro teste
@@ -51,3 +51,21 @@ Em QEMU Q35 com KVM, OVMF, dois processadores virtuais e 2 GB de RAM, as duas im
 O comando `python3 tools/probook.py verify` usa o mesmo arquivo de imagem por dois barramentos distintos. Em cada boot, confere a origem de /boot dentro da VM, a composição da imagem e o relatório nativo. A variante experimental também recebe cliques de um tablet USB emulado no teclado de tela. O teste digita “Açãx”, apaga o x, digita “o” e pressiona Enter e verifica se o Terminal recebeu “Ação”. Isso testa o caminho entre o apontador, o teclado virtual e o servidor de entrada.
 
 O teste NVMe inicia a imagem em um disco emulado. Ele não realiza uma instalação no SSD nem verifica o controlador, o firmware ou o painel tátil da HP.
+
+## Teste físico da versão 0.3.0
+
+O HP iniciou a imagem experimental em 1920 × 1080 a 60 Hz pelo framebuffer. O painel não obteve o brilho. O mouse USB funcionou com mousepad e a reprodução de som foi confirmada. A captura pelo microfone ainda não foi testada. A bateria principal informou carga e estado de descarga. A segunda entrada ACPI não comprova que exista outra bateria física.
+
+O teclado produziu ç, mas os símbolos e os acentos corresponderam ao [mapa português](https://github.com/haiku/haiku/blob/r1beta6/src/data/keymaps/Portuguese.keymap). O mapa brasileiro desejado é [Brazilian (ABNT2)](https://github.com/haiku/haiku/blob/r1beta6/src/data/keymaps/Brazilian%20%28ABNT2%29.keymap). O nome abreviado Brazilian também existe, mas é um [apelido do mapa US-International](https://github.com/haiku/haiku/blob/r1beta6/src/data/keymaps/Jamfile).
+
+O relatório encontrou o USB `8087:0029`. Na busca Bluetooth, o título `Unknown|ServerFailed` veio de [LocalDevice::GetFriendlyName](https://github.com/haiku/haiku/blob/r1beta6/src/kits/bluetooth/LocalDevice.cpp). A solicitação do nome do adaptador local não obteve a resposta esperada. A captura não distingue falha de comunicação, firmware ou inicialização do adaptador.
+
+Os dois ELAN foram registrados. O módulo publicou uma entrada de mouse e três de tablet, mas nem o touchpad nem a tela responderam. Esses caminhos representam interfaces lógicas. A quantidade de caminhos não indica quantas superfícies físicas existem.
+
+## Alterações da versão 0.4.0
+
+O [terceiro patch](../patches/0003-elan-input.patch) tenta leitura direta do fluxo de entrada, como na [rotina de leitura HID do Linux](https://github.com/torvalds/linux/blob/master/drivers/hid/i2c-hid/i2c-hid-core.c). Mantém o endereço de registro para ler os descritores. A consulta periódica tenta no máximo uma leitura a cada 8 ms por dispositivo e aguarda 50 ms após erro de transporte. Não há interrupção GPIO nesta implementação.
+
+Cada identificador de relatório tem uma fila para até oito pacotes, com descarte do mais antigo quando cheia. O consumidor recebe uma cópia separada. As mudanças visam evitar que um leitor sobrescreva os dados de outra interface. Os testes com pacotes sintéticos verificam tamanhos, filas, isolamento e descarte. Somente o teste físico poderá indicar se isso resolveu o problema.
+
+A validação local incluiu os quatro boots em QEMU, a digitação de `açãoé-=` pelo teclado emulado e o teste do teclado virtual. O botão do gravador abriu o SoundRecorder. A VM de teste não tem placa de som nem os dois ELAN.

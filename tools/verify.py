@@ -39,6 +39,7 @@ def check_status(text, bus, experimental):
     if (not lines or lines[-1] != 'PROBOOK_SMOKE_OK'
             or not any(line.startswith(f'boot /dev/disk/{bus}/') for line in lines)
             or f'variant {variant}' not in lines
+            or 'abnt2 açãoé-=' not in lines
             or (experimental and 'keyboard Ação' not in lines)):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
 
@@ -89,6 +90,11 @@ def boot(image, bus, cache, results):
                     if experimental:
                         time.sleep(3 if kvm else 9)
                         keyboard_test(work)
+                    time.sleep(3 if kvm else 9)
+                    # Physical key positions on the Brazilian ABNT2 layout.
+                    for key in ('a', 'semicolon', 'apostrophe', 'a', 'o',
+                                'bracket_left', 'e', 'minus', 'equal', 'ret'):
+                        media.key(monitor, key)
                     try:
                         vm.wait(timeout=60 if kvm else 180)
                     except subprocess.TimeoutExpired:

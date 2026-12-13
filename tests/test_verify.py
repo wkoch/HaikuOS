@@ -8,7 +8,7 @@ from tools import verify
 
 class BootResults(unittest.TestCase):
     def test_boot_path_and_variant(self):
-        text = 'boot /dev/disk/usb/0/0/0\nvariant base\nPROBOOK_SMOKE_OK\n'
+        text = 'boot /dev/disk/usb/0/0/0\nvariant base\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         verify.check_status(text, 'usb', False)
         with self.assertRaises(RuntimeError):
             verify.check_status(text, 'nvme', False)
@@ -16,9 +16,9 @@ class BootResults(unittest.TestCase):
             verify.check_status(text, 'usb', True)
 
     def test_input_is_required(self):
-        text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nPROBOOK_SMOKE_OK\n'
+        text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         verify.check_status(text, 'nvme', True)
-        for invalid in (text.replace('Ação', 'Acao'), text.replace('PROBOOK_SMOKE_OK', ''), ''):
+        for invalid in (text.replace('Ação', 'Acao'), text.replace('açãoé', 'acaoe'), text.replace('PROBOOK_SMOKE_OK', ''), ''):
             with self.assertRaises(RuntimeError):
                 verify.check_status(invalid, 'nvme', True)
 

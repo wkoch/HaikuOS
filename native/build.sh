@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.3.0-1
+version=0.4.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -37,8 +37,9 @@ INFO
 app="$work/probook_tools"
 mkdir -p "$app/apps" "$app/bin" "$app/data/deskbar/menu/Applications"
 g++ -std=c++17 -Wall -Wextra -O2 ProBook.cpp -lbe -o "$app/apps/ProBook"
-cp probook-report "$app/bin/"
-chmod 755 "$app/bin/probook-report"
+g++ -std=c++17 -Wall -Wextra -O2 InputStats.cpp -o "$app/bin/probook-input"
+cp probook-report probook-abnt2 "$app/bin/"
+chmod 755 "$app/bin/probook-report" "$app/bin/probook-abnt2"
 ln -s ../../../../apps/ProBook "$app/data/deskbar/menu/Applications/ProBook"
 package_dir probook_tools "Painel e diagnóstico do ProBook x360"
 if [[ ${1:-} == --i2c ]]; then
