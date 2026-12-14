@@ -42,6 +42,9 @@ static void Inspect(const char* folder)
             printf("ELAN %s 04f3:%04x reads=%u errors=%u empty=%u invalid=%u "
                 "packets=%u dropped=%u delivered=%u\n", path, s.product, s.reads,
                 s.errors, s.empty, s.invalid, s.packets, s.dropped, s.delivered);
+            printf("ELAN-events %s 04f3:%04x primary=%u secondary=%u up=%u "
+                "slow20ms=%u max_us=%u\n", path, s.product, s.primary, s.secondary,
+                s.up, s.slow, s.maxUs);
         } else {
             printf("ELAN %s unavailable\n", path);
         }

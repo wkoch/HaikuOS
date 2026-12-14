@@ -3,6 +3,9 @@
 #include <LayoutBuilder.h>
 #include <Screen.h>
 #include <Roster.h>
+#include <Messenger.h>
+#include <cstring>
+#include <new>
 #include <TextControl.h>
 #include <StringView.h>
 #include <View.h>
@@ -13,26 +16,63 @@
 #include <cstdio>
 #include <cstdlib>
 
-enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord };
+enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kMicDone };
+
+static int32 TestMic(void* cookie)
+{
+    BMessenger* target = static_cast<BMessenger*>(cookie);
+    char line[160], result[48] = "failed";
+    if (FILE* stream = popen("/boot/system/bin/probook-audio --test", "r")) {
+        while (fgets(line, sizeof(line), stream))
+            if (sscanf(line, "audio_input %47[a-z_]", result) == 1)
+                break;
+        pclose(stream);
+    }
+    BMessage done(kMicDone);
+    done.AddString("result", result);
+    target->SendMessage(&done);
+    delete target;
+    return 0;
+}
+
+static const char* MicSummary(const char* result)
+{
+    if (!strcmp(result, "signal")) return "Há variação no sinal. Confira a voz no gravador.";
+    if (!strcmp(result, "low")) return "Sinal baixo. Confira a entrada e o ganho em Mídia.";
+    if (!strcmp(result, "flat")) return "Chegaram dados sem variação perceptível.";
+    if (!strcmp(result, "no_buffers")) return "A entrada abriu, mas não chegaram dados.";
+    if (!strcmp(result, "no_free_output")) return "Entrada ocupada ou sem saída livre. Feche o gravador.";
+    if (!strcmp(result, "default_error")) return "Entrada padrão indisponível. Verifique Mídia.";
+    if (!strcmp(result, "unknown_format")) return "Chegaram dados em formato não analisado.";
+    return "Falha no teste. Salve o relatório para diagnóstico.";
+}
 
 // The input server can deliver touch, pen and mouse through the same API.
 class Targets : public BView {
 public:
     Targets() : BView("pontos", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE)
     {
-        SetExplicitMinSize(BSize(390, 195));
+        SetExplicitMinSize(BSize(415, 221));
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
     }
 
-    void Reset() { hits = 0; Invalidate(); }
+    void Reset() { hits = 0; presses = 0; releases = 0; right = 0; Invalidate(); }
 
-    void Draw(BRect) override
+    void MouseUp(BPoint) override
+    {
+        ++releases;
+        Invalidate(BRect(0, Bounds().bottom - 25, Bounds().right, Bounds().bottom));
+    }
+
+    void Draw(BRect update) override
     {
         BRect frame = Bounds();
         SetHighColor(27, 48, 65);
         FillRoundRect(frame, 8, 8);
         for (int i = 0; i < 9; ++i) {
             BPoint p = Center(i);
+            if (!update.Intersects(BRect(p.x - 22, p.y - 22, p.x + 22, p.y + 22)))
+                continue;
             bool hit = hits & (1 << i);
             SetHighColor(hit ? rgb_color{86, 220, 164, 255}
                              : rgb_color{227, 240, 250, 255});
@@ -43,24 +83,42 @@ public:
             char label[] = {char('1' + i), 0};
             DrawString(label, BPoint(p.x - StringWidth(label) / 2, p.y + 5));
         }
+        SetHighColor(227, 240, 250);
+        SetLowColor(27, 48, 65);
+        char counts[140];
+        snprintf(counts, sizeof(counts), "Principal %u     Secundário %u     Liberações %u",
+            presses, right, releases);
+        DrawString(counts, BPoint(12, frame.bottom - 7));
     }
 
     void MouseDown(BPoint point) override
     {
+        int32 buttons = 0;
+        Window()->CurrentMessage()->FindInt32("buttons", &buttons);
+        if ((buttons & B_PRIMARY_MOUSE_BUTTON) != 0)
+            ++presses;
+        if ((buttons & B_SECONDARY_MOUSE_BUTTON) != 0)
+            ++right;
+        Invalidate(BRect(0, Bounds().bottom - 25, Bounds().right, Bounds().bottom));
+        if ((buttons & B_PRIMARY_MOUSE_BUTTON) == 0)
+            return;
         for (int i = 0; i < 9; ++i) {
             BPoint p = Center(i);
-            if (std::hypot(point.x - p.x, point.y - p.y) <= 21)
+            if (std::hypot(point.x - p.x, point.y - p.y) <= 21) {
                 hits |= 1 << i;
+                Invalidate(BRect(p.x - 22, p.y - 22, p.x + 22, p.y + 22));
+                break;
+            }
         }
-        Invalidate();
     }
 
 private:
     BPoint Center(int i) const
     {
         return BPoint(32 + (Bounds().Width() - 64) * (i % 3) / 2,
-            32 + (Bounds().Height() - 64) * (i / 3) / 2);
+            32 + (Bounds().Height() - 90) * (i / 3) / 2);
     }
+    unsigned presses = 0, right = 0, releases = 0;
     int hits = 0;
 };
 
@@ -87,6 +145,7 @@ public:
             .End()
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("Ativar ABNT2", new BMessage(kABNT)))
+                .Add(mic)
                 .Add(new BButton("Abrir gravador", new BMessage(kRecord)))
             .End()
             .Add(sample)
@@ -109,6 +168,30 @@ public:
                 } else
                     status->SetText("Selecione Brazilian (ABNT2) em Keymap.");
                 break;
+            case kMic: {
+                if (!mic->IsEnabled())
+                    break;
+                auto* target = new(std::nothrow) BMessenger(this);
+                thread_id worker = target ? spawn_thread(TestMic, "mic-level",
+                    B_NORMAL_PRIORITY, target) : B_NO_MEMORY;
+                if (worker < 0 || resume_thread(worker) != B_OK) {
+                    delete target;
+                    status->SetText("Não foi possível iniciar o teste.");
+                    break;
+                }
+                mic->SetEnabled(false);
+                status->SetText("Fale por 4 segundos. O áudio não será salvo.");
+                break;
+            }
+            case kMicDone: {
+                const char* result;
+                if (message->FindString("result", &result) == B_OK) {
+                    setenv("PROBOOK_MIC_RESULT", result, 1);
+                    status->SetText(MicSummary(result));
+                }
+                mic->SetEnabled(true);
+                break;
+            }
             case kRecord: {
                 status_t result = be_roster->Launch("application/x-vnd.Haiku-SoundRecorder");
                 status->SetText(result == B_OK || result == B_ALREADY_RUNNING
@@ -146,6 +229,7 @@ private:
         status->SetText(text);
     }
 
+    BButton* mic = new BButton("Testar microfone (4 s)", new BMessage(kMic));
     BTextControl* sample = new BTextControl("Teste de teclado", "Digite  ação  café  ?  /", "", nullptr);
     Targets* targets = new Targets();
     BStringView* status = new BStringView("estado", "");

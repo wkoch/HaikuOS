@@ -2,13 +2,13 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C e um teclado virtual PT-BR.
 
-**Estado experimental.** No [teste físico da versão 0.3.0](docs/hardware.md#teste-físico-da-versão-030), o ProBook iniciou em Full HD, reproduziu som e aceitou o mouse USB. Touchpad e tela tátil não responderam. A versão 0.4.0 atualiza o driver e os diagnósticos. Falta validá-la no HP. Mantenha o sistema atual até testar o hardware e a restauração do backup.
+**Estado experimental.** No [teste físico da versão 0.4.0](docs/hardware.md#teste-físico-da-versão-040), a tela tátil e o touchpad responderam, mas houve falhas de clique e pausas no movimento. O teclado funcionou com Brazilian (ABNT2) e a saída de áudio já foi testada. O gravador não gerou uma gravação reproduzível. A versão 0.5.0 traz ajustes de entrada e um teste de microfone. Mantenha o Linux até validar o hardware e a restauração do backup.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.4.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.5.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
@@ -21,7 +21,7 @@ Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haik
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
 
-Na versão 0.4.0, **Ativar ABNT2** aplica o mapa brasileiro ao teclado físico do usuário atual. Use o campo do painel para testar `ação café`. **Abrir gravador** inicia o SoundRecorder para testar o microfone. Consulte o [roteiro da versão 0.4.0](docs/validacao.md#teste-dirigido-da-versão-040).
+Se já testou a versão 0.4.0, use somente **probook-i2c.img** no [teste dirigido da versão 0.5.0](docs/validacao.md#teste-dirigido-da-versão-050). Selecione Brazilian (ABNT2) na tela inicial. O botão **Ativar ABNT2** também permite trocar o mapa depois do boot. **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 

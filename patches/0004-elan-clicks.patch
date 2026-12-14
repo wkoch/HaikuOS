@@ -1,0 +1,290 @@
+--- a/hid_shared/ProtocolHandler.h
++++ b/hid_shared/ProtocolHandler.h
+@@ -18,8 +18,10 @@
+ 
+ class ProtocolHandler {
+ public:
+ 	int32 fDelivered = 0;
++	int32 fPrimary = 0, fSecondary = 0, fUp = 0;
++	void CountEdges(uint32 previous, uint32 buttons);
+ 								ProtocolHandler(HIDDevice *device,
+ 									const char *basePath,
+ 									size_t ringBufferSize);
+ 	virtual						~ProtocolHandler();
+--- a/hid_shared/ProtocolHandler.cpp
++++ b/hid_shared/ProtocolHandler.cpp
+@@ -54,8 +54,21 @@
+ }
+ 
+ 
+ void
++ProtocolHandler::CountEdges(uint32 previous, uint32 buttons)
++{
++	uint32 down = buttons & ~previous;
++	if (down & 1)
++		atomic_add(&fPrimary, 1);
++	if (down & 2)
++		atomic_add(&fSecondary, 1);
++	if ((previous & 1) && !(buttons & 1))
++		atomic_add(&fUp, 1);
++}
++
++
++void
+ ProtocolHandler::SetPublishPath(char *publishPath)
+ {
+ 	free(fPublishPath);
+ 	fPublishPath = publishPath;
+--- a/hid_shared/TabletProtocolHandler.h
++++ b/hid_shared/TabletProtocolHandler.h
+@@ -10,8 +10,9 @@
+ 
+ #include <InterfaceDefs.h>
+ 
+ #include "ProtocolHandler.h"
++#include "ProBookPointer.h"
+ 
+ 
+ class HIDCollection;
+ class HIDReportItem;
+@@ -28,9 +29,9 @@
+ class TabletProtocolHandler : public ProtocolHandler {
+ public:
+ 								TabletProtocolHandler(HIDReport &report,
+ 									HIDReportItem &xAxis,
+-									HIDReportItem &yAxis);
++									HIDReportItem &yAxis, bool touchScreen);
+ 
+ 	static	void				AddHandlers(HIDDevice &device,
+ 									HIDCollection &collection,
+ 									ProtocolHandler *&handlerList);
+@@ -38,8 +39,10 @@
+ 	virtual	status_t			Control(uint32 *cookie, uint32 op, void *buffer,
+ 									size_t length);
+ 
+ private:
++			ProBookELAN::Touch fTouch;
++			bool fIsScreen;
+ 			status_t			_ReadReport(void *buffer, uint32 *cookie);
+ 
+ 			HIDReport &			fReport;
+ 
+--- a/hid_shared/TabletProtocolHandler.cpp
++++ b/hid_shared/TabletProtocolHandler.cpp
+@@ -25,20 +25,22 @@
+ #include <keyboard_mouse_driver.h>
+ 
+ 
+ TabletProtocolHandler::TabletProtocolHandler(HIDReport &report,
+-	HIDReportItem &xAxis, HIDReportItem &yAxis)
++	HIDReportItem &xAxis, HIDReportItem &yAxis, bool touchScreen)
+ 	:
+ 	ProtocolHandler(report.Device(), "input/tablet/" DEVICE_PATH_SUFFIX "/",
+ 		0),
++	fIsScreen(touchScreen),
+ 	fReport(report),
+ 
+ 	fXAxis(xAxis),
+ 	fYAxis(yAxis),
+ 	fWheel(NULL),
+ 
+ 	fPressure(NULL),
+ 	fInRange(NULL),
++	fTip(NULL),
+ 	fXTilt(NULL),
+ 	fYTilt(NULL),
+ 
+ 	fLastButtons(0),
+@@ -78,8 +80,11 @@
+ 		B_HID_UID_GD_WHEEL);
+ 
+ 	fPressure = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+ 		B_HID_UID_DIG_TIP_PRESSURE);
++
++	fTip = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
++		B_HID_UID_DIG_TIP_SWITCH);
+ 
+ 	fInRange = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+ 		B_HID_UID_DIG_IN_RANGE);
+ 
+@@ -168,9 +173,11 @@
+ 		if (yAxis == NULL || yAxis->Relative())
+ 			continue;
+ 
+ 		ProtocolHandler *newHandler = new(std::nothrow) TabletProtocolHandler(
+-			*inputReport, *xAxis, *yAxis);
++			*inputReport, *xAxis, *yAxis,
++			collection.UsagePage() == B_HID_USAGE_PAGE_DIGITIZER
++				&& collection.UsageID() == B_HID_UID_DIG_TOUCH_SCREEN);
+ 		if (newHandler == NULL) {
+ 			TRACE("failed to allocated tablet protocol handler\n");
+ 			continue;
+ 		}
+@@ -262,8 +269,35 @@
+ 		// signal that we simply want to try again
+ 		return B_BUSY;
+ 	}
+ 
++	if (fIsScreen && fTip != NULL) {
++		// Use the first finger's tip and the matching first X/Y pair.
++		// Do not OR other contacts into the same logical button.
++		bool validTip = fTip->Extract() == B_OK && fTip->Valid();
++		bool pressed = validTip && (fTip->Data() & 1) != 0;
++		bool valid = pressed && fXAxis.Extract() == B_OK && fXAxis.Valid()
++			&& fYAxis.Extract() == B_OK && fYAxis.Valid();
++		bool prior = fTouch.pressed;
++		bool send = validTip && fTouch.Update(pressed, valid,
++			valid ? fXAxis.ScaledFloatData() : 0,
++			valid ? fYAxis.ScaledFloatData() : 0);
++		if (send) {
++			tablet_movement* info = (tablet_movement*)buffer;
++			memset(info, 0, sizeof(*info));
++			info->xpos = fTouch.x;
++			info->ypos = fTouch.y;
++			info->has_contact = true;
++			info->buttons = pressed ? 1 : 0;
++			info->pressure = pressed ? 1.0f : 0.0f;
++			info->clicks = pressed && !prior ? 1 : 0;
++			info->timestamp = system_time();
++			CountEdges(prior, pressed);
++		}
++		fReport.DoneProcessing();
++		return send ? B_OK : B_BUSY;
++	}
++
+ 	float axisAbsoluteData[2];
+ 	axisAbsoluteData[0] = 0.0f;
+ 	axisAbsoluteData[1] = 0.0f;
+ 
+--- a/hid_shared/MouseProtocolHandler.h
++++ b/hid_shared/MouseProtocolHandler.h
+@@ -8,8 +8,9 @@
+ 
+ #include <InterfaceDefs.h>
+ 
+ #include "ProtocolHandler.h"
++#include "ProBookPointer.h"
+ 
+ 
+ class HIDCollection;
+ class HIDReportItem;
+@@ -43,11 +44,9 @@
+ 			HIDReportItem *		fWheel;
+ 			HIDReportItem *		fHorizontalPan;
+ 			HIDReportItem *		fButtons[B_MAX_MOUSE_BUTTONS];
+ 
+-			uint32				fLastButtons;
+-			uint32				fClickCount;
+-			bigtime_t			fLastClickTime;
++			ProBookELAN::Buttons fClicks;
+ 			bigtime_t			fClickSpeed;
+ };
+ 
+ #endif // USB_MOUSE_PROTOCOL_HANDLER_H
+--- a/hid_shared/MouseProtocolHandler.cpp
++++ b/hid_shared/MouseProtocolHandler.cpp
+@@ -33,11 +33,8 @@
+ 	fYAxis(yAxis),
+ 	fWheel(NULL),
+ 	fHorizontalPan(NULL),
+ 
+-	fLastButtons(0),
+-	fClickCount(0),
+-	fLastClickTime(0),
+ 	fClickSpeed(250000)
+ {
+ 	uint32 buttonCount = 0;
+ 	for (uint32 i = 0; i < report.CountItems(); i++) {
+@@ -239,23 +236,11 @@
+ 
+ 	fReport.DoneProcessing();
+ 	TRACE("got mouse report\n");
+ 
+-	int32 clicks = 0;
+ 	bigtime_t timestamp = system_time();
+-	if (buttons != 0) {
+-		if (fLastButtons == 0) {
+-			if (fLastClickTime + fClickSpeed > timestamp)
+-				fClickCount++;
+-			else
+-				fClickCount = 1;
+-		}
+-
+-		fLastClickTime = timestamp;
+-		clicks = fClickCount;
+-	}
+-
+-	fLastButtons = buttons;
++	CountEdges(fClicks.previous, buttons);
++	int32 clicks = fClicks.Update(buttons, timestamp, fClickSpeed);
+ 
+ 	mouse_movement *info = (mouse_movement *)buffer;
+ 	memset(info, 0, sizeof(mouse_movement));
+ 
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -223,8 +223,11 @@
+ 			return B_BAD_VALUE;
+ 		ProBookStats stats = {};
+ 		cookie->handler->Device()->Snapshot(stats);
+ 		stats.delivered = atomic_get(&cookie->handler->fDelivered);
++		stats.primary = atomic_get(&cookie->handler->fPrimary);
++		stats.secondary = atomic_get(&cookie->handler->fSecondary);
++		stats.up = atomic_get(&cookie->handler->fUp);
+ 		return user_memcpy(buffer, &stats, sizeof(stats));
+ 	}
+ 	status_t status = cookie->handler->Control(&cookie->cookie, op, buffer, length);
+ 	if (op == MS_READ && status == B_OK)
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -44,8 +44,9 @@
+ 
+ private:
+ 	int32 fReads = 0, fErrors = 0, fEmpty = 0;
+ 	int32 fInvalid = 0, fPackets = 0, fDropped = 0;
++	int32 fSlowReads = 0, fMaxReadUs = 0;
+ 	void PollInput();
+ #if 0
+ 	static	void				_TransferCallback(void *cookie,
+ 									status_t status, void *data,
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -206,8 +206,10 @@
+ 	stats.empty = atomic_get(&fEmpty);
+ 	stats.invalid = atomic_get(&fInvalid);
+ 	stats.packets = atomic_get(&fPackets);
+ 	stats.dropped = atomic_get(&fDropped);
++	stats.slow = atomic_get(&fSlowReads);
++	stats.maxUs = atomic_get(&fMaxReadUs);
+ }
+ 
+ 
+ void
+@@ -215,10 +217,16 @@
+ {
+ 	// Read the input stream directly. Descriptor reads still use register
+ 	// addresses. No GPIO interrupt is available to this driver.
+ 	atomic_add(&fReads, 1);
++	const bigtime_t start = system_time();
+ 	status_t status = _FetchBuffer(NULL, 0, fTransferBuffer,
+ 		fDescriptor.wMaxInputLength);
++	const bigtime_t elapsed = system_time() - start;
++	if (elapsed >= 20000)
++		atomic_add(&fSlowReads, 1);
++	if (elapsed > atomic_get(&fMaxReadUs))
++		atomic_set(&fMaxReadUs, elapsed > 0x7fffffff ? 0x7fffffff : (int32)elapsed);
+ 	if (status != B_OK) {
+ 		atomic_add(&fErrors, 1);
+ 		fTransferLastschedule = system_time() + 50000;
+ 		return;
+@@ -240,7 +248,10 @@
+ 		atomic_add(&fInvalid, 1);
+ 		return;
+ 	}
+ 	atomic_add(&fPackets, 1);
++	// Allow a prompt follow-up read on active devices. Preserve idle and
++	// transport error backoff when there is no input.
++	fTransferLastschedule = start + 4000;
+ 	if (dropped)
+ 		atomic_add(&fDropped, 1);
+ }

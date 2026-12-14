@@ -98,3 +98,45 @@ int main() {
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Werror', '-I', ROOT / 'native',
                             '-x', 'c++', '-', '-o', path], input=program, text=True, check=True)
             subprocess.run([path], check=True)
+
+
+class Pointer(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('g++'), 'Teste de C++ requer g++ no host')
+    def test_touch_and_buttons(self):
+        program = r'''
+#include "ProBookPointer.h"
+#include <cassert>
+using namespace ProBookELAN;
+int main() {
+    Touch t;
+    assert(!t.Update(false, false, 0, 0));
+    assert(!t.Update(true, true, -1, 0));
+    assert(t.Update(true, true, 0.5, 0.75) && t.pressed);
+    assert(!t.Update(true, false, 0, 0) && t.pressed);
+    assert(t.Update(true, true, 0.25, 0.75));
+    assert(t.Update(false, false, 0, 0) && !t.pressed);
+    assert(t.x == 0.25 && t.y == 0.75);
+    assert(!t.Update(false, true, 0, 0));
+    for (int i = 0; i < 9; ++i) {
+        assert(t.Update(true, true, i / 8.0, 0) && t.pressed);
+        assert(t.Update(false, true, 0, 0) && !t.pressed);
+        assert(t.x == i / 8.0);
+    }
+    Buttons b;
+    assert(b.Update(1, 0, 250) == 1);
+    assert(b.Update(1, 200, 250) == 0);
+    assert(b.Update(0, 210, 250) == 0);
+    assert(b.Update(1, 220, 250) == 2);
+    assert(b.Update(0, 230, 250) == 0);
+    assert(b.Update(2, 240, 250) == 1);
+    assert(b.Update(0, 250, 250) == 0);
+    assert(b.Update(2, 700, 250) == 1);
+    assert(b.Update(3, 710, 250) == 1);
+    assert(b.Update(1, 720, 250) == 0);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pointer'
+            subprocess.run(['g++', '-std=c++17', '-Wall', '-Werror', '-I', ROOT / 'native',
+                            '-x', 'c++', '-', '-o', path], input=program, text=True, check=True)
+            subprocess.run([path], check=True)

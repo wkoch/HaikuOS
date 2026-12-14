@@ -69,3 +69,34 @@ O [terceiro patch](../patches/0003-elan-input.patch) tenta leitura direta do flu
 Cada identificador de relatório tem uma fila para até oito pacotes, com descarte do mais antigo quando cheia. O consumidor recebe uma cópia separada. As mudanças visam evitar que um leitor sobrescreva os dados de outra interface. Os testes com pacotes sintéticos verificam tamanhos, filas, isolamento e descarte. Somente o teste físico poderá indicar se isso resolveu o problema.
 
 A validação local incluiu os quatro boots em QEMU, a digitação de `açãoé-=` pelo teclado emulado e o teste do teclado virtual. O botão do gravador abriu o SoundRecorder. A VM de teste não tem placa de som nem os dois ELAN.
+
+## Teste físico da versão 0.4.0
+
+O teclado funcionou após selecionar Brazilian (ABNT2) na tela inicial. O usuário já havia usado o Wi-Fi e não repetiu esse teste. Na primeira sessão, sem testar as superfícies, os contadores de pacotes ficaram estáveis. O Gravador indicou gravação com a entrada HD Audio selecionada, mas ao parar não ofereceu reprodução nem solicitou salvar ao sair. Os dois caminhos HDA presentes nos relatórios não permitem identificar se houve captura de amostras.
+
+Na segunda sessão, dedicada às superfícies, a diferença entre os dois relatórios foi a seguinte.
+
+| Dispositivo | Caminho com atividade | Leituras | Pacotes adicionais | Entregas adicionais |
+| --- | --- | ---: | ---: | ---: |
+| Touchpad ELAN 04f3:312c | `/dev/input/mouse/i2c/0` | 4630 | 526 | 526 |
+| Tela ELAN 04f3:2ad8 | `/dev/input/tablet/i2c/2` | 460 | 122 | 122 |
+
+O contador da tela passou de 47 para 169 pacotes. Um erro de transporte da tela já constava na primeira coleta. Durante o intervalo, nenhum dos dois dispositivos registrou novo erro, pacote inválido ou descarte de fila. Uma entrega pode representar movimento, pressão ou liberação. Essas contagens não medem cliques nem permitem explicar a diferença no número de leituras.
+
+O ponteiro acompanhou o dedo na tela, mas foi preciso tocar quatro ou mais vezes para acionar um botão. O touchpad apresentou pausas e cliques inconsistentes ao toque duplo leve e ao pressionar os cantos inferiores. A ordem dos botões permanece por confirmar. O servidor Bluetooth apareceu em execução na segunda sessão. O pareamento segue pendente.
+
+## Alterações da versão 0.5.0
+
+O [quarto patch](../patches/0004-elan-clicks.patch) considera o comportamento do [componente de entrada para tablet](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/input_server/devices/tablet/TabletInputDevice.cpp), que ignora eventos sem contato. Para um dedo na coleção de tela tátil, o driver envia o botão principal ao encostar e uma liberação na última posição válida ao levantar. O caminho de mouse do touchpad conta novos acionamentos por botão, preservando o mapeamento do dispositivo. O tratamento pressupõe que o firmware informe os cliques. Não implementa reconhecimento de gestos.
+
+Após um pacote válido, a próxima consulta pode começar a partir de 4 ms do início da anterior. Em repouso, o intervalo mínimo continua em 8 ms. Após erro, o driver aguarda 50 ms. A duração das leituras e os acionamentos agora aparecem no relatório. O [roteiro de teste](validacao.md#teste-dirigido-da-versão-050) separa os eventos do driver dos recebidos pelo painel.
+
+O teste de microfone consulta a entrada padrão do Media Kit e só inicia captura sob comando. Durante quatro segundos, mede a variação por canal em cada bloco recebido. Não salva as amostras. Ainda é preciso validar o microfone, a latência e os cliques no ProBook.
+
+### Validação em máquina virtual
+
+As duas imagens iniciaram por USB e por NVMe com UEFI no QEMU. Os contadores do painel registraram nove cliques principais, um secundário e dez liberações via dispositivo virtual. O QEMU não reproduz os dois ELAN do HP.
+
+Em um teste separado com HDA emulado, o Gravador abriu, mas terminou a primeira tentativa com a reprodução desabilitada. Na base usada, [BMediaRecorder::Start](https://github.com/haiku/haiku/blob/r1beta6/src/kits/media/MediaRecorder.cpp) inicia o relógio de uma entrada que também é fonte de tempo. O [MultiAudioNode](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/media/media-add-ons/multi_audio/MultiAudioNode.cpp) exige o estado `B_STARTED` para enviar dados. O botão do painel solicita também a partida desse nó de entrada.
+
+Com essa mudança, o painel distinguiu silêncio de um tom sintético de 440 Hz. Ao reabrir o Gravador após o teste do painel, a reprodução ficou disponível mesmo com a entrada silenciosa. Com o tom, o Gravador exibiu a forma de onda e o cursor de reprodução avançou. O procedimento não altera o aplicativo Gravador nem confirma qual microfone físico está selecionado.

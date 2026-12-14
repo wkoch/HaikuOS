@@ -70,16 +70,21 @@ class Report(unittest.TestCase):
                 fi''',
                 'listusb': 'echo "1234:abcd /dev/bus/usb/0 PRIVATE"',
                 'screenmode': 'echo 1920 1080',
+                'probook-audio': '''[ "$#" = 0 ] || exit 1
+                    echo "audio_input available channels=2 rate=48000"
+                    echo "audio_input PRIVATE"''',
             }.items():
                 cmd = home / name
                 cmd.write_text('#!/bin/sh\n' + script + '\n')
                 cmd.chmod(0o755)
-            env = dict(os.environ, HOME=tmp, PATH=tmp + ':' + os.environ['PATH'])
+            env = dict(os.environ, HOME=tmp, PROBOOK_MIC_RESULT='no_buffers', PATH=tmp + ':' + os.environ['PATH'])
             subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env,
                            stdout=subprocess.PIPE, check=True)
             report = next(desktop.iterdir()).read_text()
             for key in ['8086:2723', '1234:abcd', 'PNP0C50', 'probook/elan ELAN071B']:
                 self.assertIn(key, report)
+            self.assertIn('audio_input available channels=2 rate=48000', report)
+            self.assertIn('audio_test no_buffers', report)
             self.assertNotIn('PRIVATE', report)
 
 

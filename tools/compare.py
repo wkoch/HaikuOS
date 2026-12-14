@@ -24,6 +24,12 @@ def input_status(report):
         if line in ('bluetooth_server running', 'bluetooth_server not_observed'):
             yield 'Servidor Bluetooth  ' + ('observado' if line.endswith('running')
                                             else 'não observado na coleta')
+        if re.fullmatch(r'audio_(input|test) [a-z_]+(?:=-?[0-9]+| channels=[0-9]+ rate=[0-9]+)?', line):
+            yield line
+        if re.fullmatch(r'ELAN-events /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+                        r'04f3:(?:2ad8|312c) primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ '
+                        r'slow20ms=[0-9]+ max_us=[0-9]+', line):
+            yield line
         match = re.fullmatch(
             r'ELAN (/dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5}) '
             r'(?:unavailable|04f3:(2ad8|312c) reads=([0-9]+) errors=([0-9]+) '

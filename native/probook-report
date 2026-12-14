@@ -31,6 +31,13 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     if command -v probook-input >/dev/null; then
         probook-input || echo "Contadores indisponíveis"
     fi
+    if command -v probook-audio >/dev/null; then
+        probook-audio | awk '/^audio_input [a-z_]+(=-?[0-9]+| channels=[0-9]+ rate=[0-9]+)?$/' || echo "audio_input unavailable"
+    fi
+    case ${PROBOOK_MIC_RESULT:-} in
+        signal|low|flat|no_buffers|no_free_output|unknown_format|default_error|query_error|roster_error|init_error|connect_error|start_error|failed)
+            echo "audio_test $PROBOOK_MIC_RESULT" ;;
+    esac
     map="$HOME/config/settings/Key_map"
     if cmp -s "$map" '/boot/system/data/Keymaps/Brazilian (ABNT2)'; then
         echo "keymap ABNT2"

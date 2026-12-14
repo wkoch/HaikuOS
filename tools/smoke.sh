@@ -12,6 +12,7 @@ test -x /system/apps/SoundRecorder
 report=$(probook-report)
 cp "$report" report.txt
 grep -q "^bluetooth_server " report.txt
+grep -q "^audio_input " report.txt
 grep -q '^probook_tools-' report.txt
 if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "variant i2c"

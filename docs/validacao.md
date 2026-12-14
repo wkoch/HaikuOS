@@ -13,14 +13,19 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
-## Teste dirigido da versão 0.4.0
+## Teste dirigido da versão 0.5.0
 
-Se já testou a imagem experimental 0.3.0, basta regravar **probook-i2c.img** da versão 0.4.0. Inicie com *Try Haiku* e abra **ProBook**. Deixe um mouse USB disponível.
+Se já testou a versão 0.4.0, use somente **probook-i2c.img**. Escolha Brazilian (ABNT2) na tela inicial e entre em *Try Haiku*. Abra o **ProBook** e use o mouse USB para os botões do painel. Faça tudo na mesma inicialização, sem fechar o painel.
 
-1. Clique em **Ativar ABNT2** e digite `ação café / ?` no campo do painel. O botão troca o mapa do usuário atual e pode substituir personalizações. Para voltar ao mapa anterior, selecione-o nas preferências de teclado. A troca também está disponível pelo comando `probook-abnt2`. O campo de teste não é gravado no relatório.
-2. Salve um relatório antes de tocar nas superfícies. Mova um dedo no touchpad e faça um clique. Depois toque nos alvos da tela, sem usar o mouse para marcá-los. Anote separadamente o que respondeu.
-3. Use **Abrir gravador**. Inicie uma gravação curta, fale, pare e reproduza. Se não houver sinal, verifique a entrada e o volume de gravação nas preferências de mídia. Basta informar o resultado, sem compartilhar o áudio.
-4. Faça uma busca no Bluetooth, deixe a janela aberta e salve o segundo relatório. Guarde ambos fora do pendrive de boot e identifique a ordem. A saída de `probook-input` também permite consultar os contadores no Terminal.
+1. Salve um relatório antes de usar o touchpad e a tela.
+2. **Tela** — toque com um dedo uma vez em cada alvo, levantando o dedo entre os toques. Não repita os que falharem. Anote quantos ficaram verdes e os três contadores. O esperado é **Principal 9, Secundário 0, Liberações 9**. Confira também se um toque em **Reiniciar teste** basta para zerar o painel.
+3. **Touchpad** — mova o ponteiro devagar e depois rapidamente. Anote se ainda há pausas. Deixe o ponteiro dentro da área azul e pressione uma vez o canto inferior esquerdo, depois o direito, soltando a cada vez. Anote qual contador avançou em cada clique. Por fim dê dois toques leves rápidos com um dedo, sem pressionar mecanicamente, e anote quantos cliques foram registrados. Se necessário, zere com o mouse USB entre as etapas. **Liberações** inclui ambos os botões.
+4. **Microfone** — feche o Gravador e clique em **Testar microfone (4 s)**. Fale até aparecer o resultado. Anote a mensagem. Só depois use **Abrir gravador**, mesmo se o painel indicar silêncio. Grave alguns segundos, pare e confira se o botão de reprodução ficou disponível e se dá para ouvir sua voz. Essa ordem permitiu gravar na máquina virtual. O resultado no HP ainda é desconhecido.
+5. Salve o segundo relatório pelo botão do mesmo painel após o resultado. Guarde os dois arquivos fora da mídia de boot, na ordem, com as observações dos testes. Não é preciso compartilhar áudio.
+
+O comando `python3 tools/interval.py antes depois` compara os arquivos no Linux. Use arquivos do mesmo boot e na ordem indicada. O comparador rejeita versões diferentes e contadores que diminuíram, mas não detecta todo reinício. Em `ELAN-events`, `primary` e `secondary` contam acionamentos por caminho e `up` conta apenas as liberações do botão principal no driver. `slow20ms` conta leituras de pelo menos 20 ms por dispositivo. Consulte `max_us` diretamente no relatório para a leitura mais longa desde o início. O painel conta os eventos recebidos na área de teste, inclusive os do mouse USB.
+
+O comando `probook-audio` consulta a entrada padrão. Só `probook-audio --test` ou o botão do painel iniciam a medição. O campo `audio_test` do relatório do painel distingue ausência de dados (`no_buffers`), dados praticamente constantes (`flat`), sinal baixo (`low`) e variação maior (`signal`). Ruído também pode gerar variação. Abrir outra janela do painel ou executar `probook-report` pelo Terminal não recupera o resultado da janela original.
 
 Os campos `reads`, `errors`, `empty`, `invalid`, `packets` e `dropped` contam tentativas, erros de transporte, leituras sem dados, pacotes inválidos, pacotes válidos e descartes. São acumulados por dispositivo desde a inicialização do driver. Não some as linhas que repetem o mesmo produto. `delivered` indica quantas leituras de movimento foram entregues por aquele caminho. Uma entrega não garante deslocamento do ponteiro. O relatório só registra contagens, sem coordenadas nem teclas.
 
