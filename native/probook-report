@@ -21,6 +21,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     echo "ACPI e drivers"
     listdev -d | awk -F'"' '
         $2 ~ /^acpi\/(hid|cid)$/ && $4 ~ /^[A-Za-z0-9_*-]+$/ {print $2, $4}
+        $2=="probook/i2c" && $4=="AMDI0010-rx" {print $2, $4}
         $2=="probook/elan" && $4 ~ /^(ELAN071B|ELAN2513)$/ {print $2, $4}
         $2=="device/driver" && $4 ~ /^[a-zA-Z0-9_./-]+$/ {print $4}' | sort -u
     echo "Dispositivos publicados"
@@ -38,6 +39,27 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         signal|low|flat|no_buffers|no_free_output|unknown_format|default_error|query_error|roster_error|init_error|connect_error|start_error|failed)
             echo "audio_test $PROBOOK_MIC_RESULT" ;;
     esac
+    case ${PROBOOK_TONE_RESULT:-} in
+        sent|failed) echo "audio_output $PROBOOK_TONE_RESULT" ;;
+    esac
+    panel='^hits=[0-9] primary=[0-9]{1,10} secondary=[0-9]{1,10} up=[0-9]{1,10}$'
+    if [[ ${PROBOOK_PANEL:-} =~ $panel ]]; then
+        echo "panel $PROBOOK_PANEL"
+    fi
+    path=' /dev/input/(mouse|tablet)/i2c/[0-9]{1,5} 04f3:(312c|2ad8) '
+    counters="^ELAN${path}reads=[0-9]+ errors=[0-9]+ empty=[0-9]+ invalid=[0-9]+ packets=[0-9]+ dropped=[0-9]+ delivered=[0-9]+$"
+    events="^ELAN-events${path}primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ slow20ms=[0-9]+ max_us=[0-9]+$"
+    for i in {0..8}; do
+        key="PROBOOK_ROUND_$i"
+        [[ -n ${!key:-} ]] || break
+        while IFS= read -r line; do
+            if [[ $line =~ $panel ]]; then
+                echo "snapshot $i panel $line"
+            elif [[ $line =~ $counters || $line =~ $events ]]; then
+                echo "snapshot $i $line"
+            fi
+        done <<< "${!key}"
+    done
     map="$HOME/config/settings/Key_map"
     if cmp -s "$map" '/boot/system/data/Keymaps/Brazilian (ABNT2)'; then
         echo "keymap ABNT2"

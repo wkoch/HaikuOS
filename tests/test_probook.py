@@ -63,6 +63,8 @@ class Report(unittest.TestCase):
                     echo '"acpi/cid" : string : "PNP0C50"'
                     echo '"probook/elan" : string : "ELAN071B"'
                     echo '"probook/elan" : string : "PRIVATE"'
+                    echo '"probook/i2c" : string : "AMDI0010-rx"'
+                    echo '"probook/i2c" : string : "PRIVATE"'
                     echo '"device/serial" : string : "PRIVATE"'
                 else
                     echo '  vendor 8086: Intel'
@@ -77,7 +79,12 @@ class Report(unittest.TestCase):
                 cmd = home / name
                 cmd.write_text('#!/bin/sh\n' + script + '\n')
                 cmd.chmod(0o755)
-            env = dict(os.environ, HOME=tmp, PROBOOK_MIC_RESULT='no_buffers', PATH=tmp + ':' + os.environ['PATH'])
+            env = dict(os.environ, HOME=tmp, PROBOOK_MIC_RESULT='no_buffers',
+                       PROBOOK_PANEL='hits=6 primary=6 secondary=1 up=7',
+                       PROBOOK_ROUND_0=('hits=0 primary=0 secondary=0 up=0\n'
+                                        'ELAN-events /dev/input/mouse/i2c/0 04f3:312c primary=0 '
+                                        'secondary=0 up=0 slow20ms=0 max_us=1000\nPRIVATE'),
+                       PROBOOK_TONE_RESULT='sent', PATH=tmp + ':' + os.environ['PATH'])
             subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env,
                            stdout=subprocess.PIPE, check=True)
             report = next(desktop.iterdir()).read_text()
@@ -85,7 +92,17 @@ class Report(unittest.TestCase):
                 self.assertIn(key, report)
             self.assertIn('audio_input available channels=2 rate=48000', report)
             self.assertIn('audio_test no_buffers', report)
+            self.assertIn('panel hits=6 primary=6 secondary=1 up=7', report)
+            self.assertIn('audio_output sent', report)
+            self.assertIn('snapshot 0 panel hits=0 primary=0 secondary=0 up=0', report)
+            self.assertIn('snapshot 0 ELAN-events /dev/input/mouse/i2c/0', report)
+            self.assertIn('probook/i2c AMDI0010-rx', report)
             self.assertNotIn('PRIVATE', report)
+            env.update(PROBOOK_PANEL='hits=1 primary=1 secondary=0 up=1\nPRIVATE',
+                       PROBOOK_TONE_RESULT='sent PRIVATE')
+            path = subprocess.check_output(['bash', pb.ROOT / 'native/probook-report'],
+                                           env=env, text=True).strip()
+            self.assertNotIn('PRIVATE', Path(path).read_text())
 
 
 if __name__ == '__main__':

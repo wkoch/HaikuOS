@@ -6,6 +6,7 @@
 #include <Messenger.h>
 #include <cstring>
 #include <new>
+#include <string>
 #include <TextControl.h>
 #include <StringView.h>
 #include <View.h>
@@ -16,22 +17,31 @@
 #include <cstdio>
 #include <cstdlib>
 
-enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kMicDone };
+enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kTone, kAudioDone };
 
-static int32 TestMic(void* cookie)
+struct AudioJob {
+    BMessenger target;
+    bool tone;
+};
+
+static int32 TestAudio(void* cookie)
 {
-    BMessenger* target = static_cast<BMessenger*>(cookie);
+    auto* job = static_cast<AudioJob*>(cookie);
     char line[160], result[48] = "failed";
-    if (FILE* stream = popen("/boot/system/bin/probook-audio --test", "r")) {
+    const char* cmd = job->tone ? "/boot/system/bin/probook-audio --tone"
+        : "/boot/system/bin/probook-audio --test";
+    const char* pattern = job->tone ? "audio_output %47[a-z_]" : "audio_input %47[a-z_]";
+    if (FILE* stream = popen(cmd, "r")) {
         while (fgets(line, sizeof(line), stream))
-            if (sscanf(line, "audio_input %47[a-z_]", result) == 1)
+            if (sscanf(line, pattern, result) == 1)
                 break;
         pclose(stream);
     }
-    BMessage done(kMicDone);
+    BMessage done(kAudioDone);
+    done.AddBool("tone", job->tone);
     done.AddString("result", result);
-    target->SendMessage(&done);
-    delete target;
+    job->target.SendMessage(&done);
+    delete job;
     return 0;
 }
 
@@ -56,7 +66,51 @@ public:
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
     }
 
-    void Reset() { hits = 0; presses = 0; releases = 0; right = 0; Invalidate(); }
+    // Keep a baseline and the eight most recent rounds in this window only.
+    void Capture()
+    {
+        std::string row = Summary() + "\n";
+        if (FILE* input = popen("/boot/system/bin/probook-input", "r")) {
+            char line[256];
+            while (fgets(line, sizeof(line), input)) {
+                if (!strncmp(line, "ELAN", 4) && row.size() < 3000)
+                    row += line;
+            }
+            pclose(input);
+        }
+        if (used == 9) {
+            for (int i = 1; i < 8; ++i)
+                history[i] = history[i + 1];
+            used--;
+        }
+        history[used++] = row;
+    }
+
+    void Reset()
+    {
+        Capture();
+        hits = 0;
+        presses = releases = right = 0;
+        Invalidate();
+    }
+
+    void PrepareReport() const
+    {
+        setenv("PROBOOK_PANEL", Summary().c_str(), 1);
+        for (int i = 0; i < used; ++i) {
+            char key[32];
+            snprintf(key, sizeof(key), "PROBOOK_ROUND_%d", i);
+            setenv(key, history[i].c_str(), 1);
+        }
+    }
+
+    std::string Summary() const
+    {
+        char text[100];
+        snprintf(text, sizeof(text), "hits=%u primary=%u secondary=%u up=%u",
+            unsigned(__builtin_popcount(hits)), presses, right, releases);
+        return text;
+    }
 
     void MouseUp(BPoint) override
     {
@@ -119,6 +173,8 @@ private:
             32 + (Bounds().Height() - 90) * (i / 3) / 2);
     }
     unsigned presses = 0, right = 0, releases = 0;
+    std::string history[9];
+    int used = 0;
     int hits = 0;
 };
 
@@ -145,12 +201,14 @@ public:
             .End()
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("Ativar ABNT2", new BMessage(kABNT)))
+                .Add(tone)
                 .Add(mic)
-                .Add(new BButton("Abrir gravador", new BMessage(kRecord)))
+                .Add(record)
             .End()
             .Add(sample)
             .Add(status)
-            .Add(new BButton("Salvar relatório na Área de Trabalho", new BMessage(kReport)));
+            .Add(save);
+        targets->Capture();
         Brightness(0);
         CenterOnScreen();
     }
@@ -168,28 +226,46 @@ public:
                 } else
                     status->SetText("Selecione Brazilian (ABNT2) em Keymap.");
                 break;
+            case kTone:
             case kMic: {
                 if (!mic->IsEnabled())
                     break;
-                auto* target = new(std::nothrow) BMessenger(this);
-                thread_id worker = target ? spawn_thread(TestMic, "mic-level",
-                    B_NORMAL_PRIORITY, target) : B_NO_MEMORY;
+                bool output = message->what == kTone;
+                auto* job = new(std::nothrow) AudioJob{BMessenger(this), output};
+                thread_id worker = job ? spawn_thread(TestAudio, "probook-audio",
+                    B_NORMAL_PRIORITY, job) : B_NO_MEMORY;
                 if (worker < 0 || resume_thread(worker) != B_OK) {
-                    delete target;
+                    delete job;
                     status->SetText("Não foi possível iniciar o teste.");
                     break;
                 }
                 mic->SetEnabled(false);
-                status->SetText("Fale por 4 segundos. O áudio não será salvo.");
+                tone->SetEnabled(false);
+                record->SetEnabled(false);
+                save->SetEnabled(false);
+                status->SetText(output ? "Ouça dois tons curtos."
+                    : "Fale por 4 segundos. O áudio não será salvo.");
                 break;
             }
-            case kMicDone: {
+            case kAudioDone: {
                 const char* result;
-                if (message->FindString("result", &result) == B_OK) {
+                bool output = false;
+                message->FindBool("tone", &output);
+                if (message->FindString("result", &result) != B_OK)
+                    result = "failed";
+                if (output) {
+                    setenv("PROBOOK_TONE_RESULT", result, 1);
+                    status->SetText(!strcmp(result, "sent")
+                        ? "Dois tons enviados. Se não ouviu, confira o volume."
+                        : "Falha na saída. Verifique as preferências de Mídia.");
+                } else {
                     setenv("PROBOOK_MIC_RESULT", result, 1);
                     status->SetText(MicSummary(result));
                 }
                 mic->SetEnabled(true);
+                tone->SetEnabled(true);
+                record->SetEnabled(true);
+                save->SetEnabled(true);
                 break;
             }
             case kRecord: {
@@ -200,6 +276,7 @@ public:
                 break;
             }
             case kReport:
+                targets->PrepareReport();
                 status->SetText(system("/boot/system/bin/probook-report") == 0
                     ? "Relatório salvo em Desktop. Revise antes de compartilhar."
                     : "Falha ao gerar relatório. Rode probook-report no Terminal.");
@@ -229,6 +306,9 @@ private:
         status->SetText(text);
     }
 
+    BButton* save = new BButton("Salvar relatório na Área de Trabalho", new BMessage(kReport));
+    BButton* record = new BButton("Abrir gravador", new BMessage(kRecord));
+    BButton* tone = new BButton("Testar saída", new BMessage(kTone));
     BButton* mic = new BButton("Testar microfone (4 s)", new BMessage(kMic));
     BTextControl* sample = new BTextControl("Teste de teclado", "Digite  ação  café  ?  /", "", nullptr);
     Targets* targets = new Targets();

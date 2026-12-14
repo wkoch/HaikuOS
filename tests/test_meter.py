@@ -10,8 +10,22 @@ class Meter(unittest.TestCase):
     def test_excursion(self):
         program = r'''
 #include "AudioLevel.h"
+#include "ProBookTone.h"
 #include <cassert>
 int main() {
+    ProBookTone tone;
+    float sound[2 * 50000];
+    tone.Fill(sound, 13000);
+    tone.Fill(sound + 26000, 37000);
+    int first = 0, second = 0;
+    for (int i = 0; i < 50000; ++i) {
+        float sample = sound[2 * i];
+        assert(sample == sound[2 * i + 1] && fabs(sample) <= 0.081);
+        if (i % 24000 >= 14400 || i >= 48000) assert(sample == 0);
+        if (i && sound[2 * i - 2] <= 0 && sample > 0)
+            ++(i < 24000 ? first : second);
+    }
+    assert(first == 132 && second == 198);
     int16_t stereo[] = { 16384, -16384, 16384, -16384 };
     assert(MeterRange<int16_t>(stereo, sizeof(stereo), 2, 32768) == 0);
     assert(MeterRange<int16_t>(stereo, sizeof(stereo), 1, 32768) == 1000);

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.5.0-1
+version=0.6.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -31,6 +31,10 @@ requires {
     haiku
 }
 INFO
+    # packagefs prefers the system package even over a newer pch_i2c.
+    if [[ $name == probook_i2c ]]; then
+        echo 'flags { system_package }' >>"$work/$name/.PackageInfo"
+    fi
     (cd "$work/$name" && package create -q "$target")
     package list "$target"
 }
@@ -48,6 +52,8 @@ if [[ ${1:-} == --i2c ]]; then
     drv="$work/probook_i2c"
     mkdir -p "$drv/add-ons/kernel/drivers/input" "$drv/documentation/probook_i2c"
     cp i2c_hid.bin "$drv/add-ons/kernel/drivers/input/i2c_hid"
+    mkdir -p "$drv/add-ons/kernel/busses/i2c"
+    cp pch_i2c.bin "$drv/add-ons/kernel/busses/i2c/pch_i2c"
     cp NOTICE "$drv/documentation/probook_i2c/"
     package_dir probook_i2c "Driver HID sobre I2C experimental para o ProBook"
 fi

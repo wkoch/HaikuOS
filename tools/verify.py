@@ -40,7 +40,8 @@ def check_status(text, bus, experimental):
             or not any(line.startswith(f'boot /dev/disk/{bus}/') for line in lines)
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
-            or (experimental and 'keyboard Ação' not in lines)):
+            or (experimental and 'keyboard Ação' not in lines)
+            or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
 
 
@@ -53,6 +54,37 @@ def keyboard_test(work):
             x = (width - 1 - w) / 2 + w * (col + .5) / 12
             y = height - 8 - h + h * (row + .5) / 6
             media.tap(execute, x, y, width, height)
+
+
+def panel_test(monitor, work, results, label):
+    """Exercise Save and Reset through the real panel on the live USB desktop."""
+    for _ in range(35):
+        pixels = media.capture(monitor, work, results / f'{label}-panel.ppm')
+        if pixels.count(bytes((27, 48, 65))) > 50000:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError('Painel indisponível no teste USB.')
+    with media.tablet(work) as (execute, width, height):
+        # Positions relative to the centred window with the live system font.
+        def press(x, y):
+            media.tap(execute, width // 2 + x, height // 2 + y, width, height)
+
+        def save():
+            press(0, 247)
+            time.sleep(1.5)
+
+        save()
+        for y in (-167, -101, -37):
+            for x in (-303, 0, 303):
+                press(x, y)
+        save()
+        press(-264, 56)
+        press(0, -101)
+        press(0, -101)
+        save()
+        press(-264, 56)
+        save()
 
 
 def boot(image, bus, cache, results):
@@ -80,6 +112,10 @@ def boot(image, bus, cache, results):
                '-device', 'qemu-xhci', '-device', 'usb-tablet',
                '-device', f'{device},drive=os,bootindex=1',
                '-drive', 'format=raw,file=exchange.img']
+        if experimental and bus == 'usb':
+            # Silent virtual HDA with no access to the host audio system.
+            cmd.extend(['-audiodev', 'none,id=silent', '-device', 'ich9-intel-hda',
+                        '-device', 'hda-duplex,audiodev=silent'])
         with subprocess.Popen(cmd, cwd=work) as vm:
             try:
                 time.sleep(int(os.getenv('BOOT_WAIT', '16' if kvm else '100')))
@@ -89,12 +125,17 @@ def boot(image, bus, cache, results):
                     media.launch(monitor, 'smoke.sh', work, results, label)
                     if experimental:
                         time.sleep(3 if kvm else 9)
-                        keyboard_test(work)
+                        if vm.poll() is None:
+                            keyboard_test(work)
                     time.sleep(3 if kvm else 9)
                     # Physical key positions on the Brazilian ABNT2 layout.
                     for key in ('a', 'semicolon', 'apostrophe', 'a', 'o',
                                 'bracket_left', 'e', 'minus', 'equal', 'ret'):
+                        if vm.poll() is not None:
+                            break
                         media.key(monitor, key)
+                    if experimental and bus == 'usb' and vm.poll() is None:
+                        panel_test(monitor, work, results, label)
                     try:
                         vm.wait(timeout=60 if kvm else 180)
                     except subprocess.TimeoutExpired:

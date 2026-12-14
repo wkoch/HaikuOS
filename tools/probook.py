@@ -15,6 +15,8 @@ OUT = ROOT / 'out'
 CACHE = Path.home() / '.cache' / 'haiku-probook'
 REMOTE = 'https://github.com/haiku/haiku.git'
 DRIVERS = 'src/add-ons/kernel/drivers/input'
+PCH = 'src/add-ons/kernel/busses/i2c/pch'
+ACPICA = 'src/add-ons/kernel/bus_managers/acpi/acpica/include'
 PAGE = 'https://www.haiku-os.org/get-haiku/'
 BRANCH = r'r[0-9]+(?:beta[0-9]+|(?:\.[0-9]+)*)'
 
@@ -91,14 +93,17 @@ def stage(lock, dest):
     pkg = output(*git, 'show', rev + ':build/jam/packages/Haiku')
     if re.search(r'\bi2c_hid\b', pkg):
         raise RuntimeError('O Haiku já menciona i2c_hid no pacote. Reavalie o driver local.')
-    files = output(*git, 'ls-tree', '-r', '--name-only', rev,
-                   DRIVERS + '/i2c_hid', DRIVERS + '/hid_shared').splitlines()
-    files = [f for f in files if f.endswith(('.cpp', '.h'))]
     notice = [output(*git, 'show', rev + ':License.md'), rev]
-    for name in files + ['build/config_headers/kernel_debug_config.h']:
-        relative = Path(name).relative_to(DRIVERS) if name in files else Path(name).name
+    roots = {DRIVERS + '/i2c_hid': 'i2c_hid', DRIVERS + '/hid_shared': 'hid_shared',
+             PCH: 'pch', ACPICA: 'acpica'}
+    paths = {'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h'}
+    for directory, local in roots.items():
+        for name in output(*git, 'ls-tree', '-r', '--name-only', rev, directory).splitlines():
+            if name.endswith(('.cpp', '.h')):
+                paths[name] = Path(local) / Path(name).relative_to(directory)
+    for name, relative in paths.items():
         path = dest / relative
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(subprocess.check_output(git + ['show', rev + ':' + name]))
         notice.extend(line.strip() for line in path.read_text().splitlines()
                       if 'copyright' in line.lower())

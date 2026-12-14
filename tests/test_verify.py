@@ -18,6 +18,11 @@ class BootResults(unittest.TestCase):
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         verify.check_status(text, 'nvme', True)
+        usb = text.replace('/nvme/', '/usb/')
+        with self.assertRaises(RuntimeError):
+            verify.check_status(usb, 'usb', True)
+        verify.check_status(usb.replace('PROBOOK_SMOKE_OK', 'hda flat sent\npanel history OK\nPROBOOK_SMOKE_OK'),
+                            'usb', True)
         for invalid in (text.replace('Ação', 'Acao'), text.replace('açãoé', 'acaoe'), text.replace('PROBOOK_SMOKE_OK', ''), ''):
             with self.assertRaises(RuntimeError):
                 verify.check_status(invalid, 'nvme', True)

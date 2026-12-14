@@ -11,11 +11,17 @@ test -x /system/bin/probook-input
 test -x /system/apps/SoundRecorder
 report=$(probook-report)
 cp "$report" report.txt
+# Remember the initial CLI report so the panel test ignores it.
+baseline="$report"
 grep -q "^bluetooth_server " report.txt
 grep -q "^audio_input " report.txt
 grep -q '^probook_tools-' report.txt
 if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "variant i2c"
+    if ! grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then
+        echo "Controlador I2C experimental ausente"
+        exit 1
+    fi
     test -x /system/apps/Teclado
     test -f /system/add-ons/input_server/devices/probook_keyboard
     grep -q '^probook_i2c-' report.txt
@@ -26,6 +32,7 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "keyboard $typed"
 else
     echo "variant base"
+    if grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then exit 1; fi
     test ! -e /system/apps/Teclado
     test ! -e /system/add-ons/input_server/devices/probook_keyboard
 fi
@@ -33,4 +40,41 @@ probook-abnt2
 IFS= read -r -t 30 physical
 echo "abnt2 $physical"
 [[ $physical == 'açãoé-=' ]]
+if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]] && grep -q '^boot /dev/disk/usb/' status.txt; then
+    probook-audio --test >mic.txt
+    probook-audio --tone >tone.txt
+    cat mic.txt tone.txt
+    grep -qx 'audio_input flat' mic.txt
+    grep -qx 'audio_output sent' tone.txt
+    echo "hda flat sent"
+    /system/apps/ProBook &
+    # This VM has a fresh Desktop. Match completed reports, never filename order.
+    for n in {1..4}; do
+        found=false
+        for attempt in {1..30}; do
+            for file in "$HOME"/Desktop/ProBook-*; do
+                [[ -f $file && $file != "$baseline" && ! -f ${file##*/} ]] || continue
+                grep -q '^probook_tools-' "$file" || continue
+                cp "$file" .
+                grep -E '^(panel |snapshot [0-9] panel )' "$file"
+                case $n in
+                    1) grep -qx 'panel hits=0 primary=0 secondary=0 up=0' "$file" ;;
+                    2) grep -qx 'panel hits=9 primary=9 secondary=0 up=9' "$file" ;;
+                    3) grep -qx 'panel hits=1 primary=2 secondary=0 up=2' "$file" ;;
+                    4)
+                        grep -qx 'panel hits=0 primary=0 secondary=0 up=0' "$file"
+                        grep -qx 'snapshot 0 panel hits=0 primary=0 secondary=0 up=0' "$file"
+                        grep -qx 'snapshot 1 panel hits=9 primary=9 secondary=0 up=9' "$file"
+                        grep -qx 'snapshot 2 panel hits=1 primary=2 secondary=0 up=2' "$file"
+                        ;;
+                esac
+                found=true
+                break 2
+            done
+            sleep 1
+        done
+        [[ $found == true ]]
+    done
+    echo "panel history OK"
+fi
 echo PROBOOK_SMOKE_OK

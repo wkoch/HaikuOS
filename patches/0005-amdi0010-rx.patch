@@ -1,0 +1,78 @@
+--- a/pch/pch_i2c.h
++++ b/pch/pch_i2c.h
+@@ -113,6 +113,7 @@
+ 
+ 	// transfer
+ 	int32	busy;
++	bool	probookRx;
+ 	bool	readwait;
+ 	bool	writewait;
+ 	i2c_op	op;
+--- a/pch/pch_i2c_acpi.cpp
++++ b/pch/pch_i2c_acpi.cpp
+@@ -116,7 +116,8 @@
+ 		{ B_DEVICE_FIXED_CHILD, B_STRING_TYPE,
+ 			{ .string = I2C_FOR_CONTROLLER_MODULE_NAME }},
+ 
+-		// private data to identify the device
++		{ bus->info.probookRx ? "probook/i2c" : NULL, B_STRING_TYPE,
++			{ .string = "AMDI0010-rx" }},
+ 		{ NULL }
+ 	};
+ 
+@@ -152,6 +153,7 @@
+ 			while (pch_acpi_devices[device].name) {
+ 				if (strcmp(name, pch_acpi_devices[device].name) == 0) {
+ 					bus->info.version = pch_acpi_devices[device].version;
++					bus->info.probookRx = strcmp(name, "AMDI0010") == 0;
+ 					break;
+ 				}
+ 				device++;
+--- a/pch/pch_i2c.cpp
++++ b/pch/pch_i2c.cpp
+@@ -15,6 +15,7 @@
+ 
+ 
+ #include "pch_i2c.h"
++#include "ProBookRx.h"
+ 
+ 
+ device_manager_info* gDeviceManager;
+@@ -191,19 +192,24 @@
+ 
+ 		// here read the data if needed
+ 		while (IS_READ_OP(op) && (txLimit == 0 || i == dataLength)) {
+-			write32(bus->registers + PCH_IC_INTR_MASK,
+-				PCH_IC_INTR_STAT_RX_FULL);
+-
+-			// sleep until wake up by intr handler
+-			struct ConditionVariable condition;
+-			condition.Publish(&bus->readwait, "pch_i2c");
+-			ConditionVariableEntry variableEntry;
+-			status_t status = variableEntry.Wait(&bus->readwait,
+-				B_RELATIVE_TIMEOUT, 500000L);
+-			condition.Unpublish();
+-			if (status != B_OK)
+-				ERROR("exec_command timed out waiting for read\n");
+-			uint32 rxBytes = read32(bus->registers + PCH_IC_RXFLR);
++			uint32 rxBytes;
++			if (bus->probookRx) {
++				rxBytes = ProBookWaitForRx(bus);
++			} else {
++				write32(bus->registers + PCH_IC_INTR_MASK,
++					PCH_IC_INTR_STAT_RX_FULL);
++
++				// sleep until wake up by intr handler
++				struct ConditionVariable condition;
++				condition.Publish(&bus->readwait, "pch_i2c");
++				ConditionVariableEntry variableEntry;
++				status_t status = variableEntry.Wait(&bus->readwait,
++					B_RELATIVE_TIMEOUT, 500000L);
++				condition.Unpublish();
++				if (status != B_OK)
++					ERROR("exec_command timed out waiting for read\n");
++				rxBytes = read32(bus->registers + PCH_IC_RXFLR);
++			}
+ 			if (rxBytes == 0) {
+ 				ERROR("exec_command timed out reading %" B_PRIuSIZE " bytes\n",
+ 					dataLength - readPos);

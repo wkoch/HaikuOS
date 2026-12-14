@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two snapshots from a single ProBook live session."""
+"""Compare capturas embutidas em um relatório ou dois arquivos do mesmo boot."""
 import argparse
 from pathlib import Path
 import re
@@ -58,12 +58,42 @@ def differences(before, after):
     return lines
 
 
+def session(report):
+    """Read the baseline, rounds closed by Reset, and final state from one report."""
+    versions = re.findall(r'^(?:haiku-|probook_i2c-)[^\s]+\.hpkg$', report, re.M)
+    stages = {}
+    for number, line in re.findall(r'^snapshot ([0-8]) (.+)$', report, re.M):
+        stages.setdefault(int(number), []).append(line)
+    if not stages or sorted(stages) != list(range(len(stages))):
+        raise ValueError('Histórico ausente ou incompleto. Para a versão 0.5.0 use dois arquivos.')
+
+    def summary(text):
+        match = re.search(r'^panel hits=([0-9]) primary=([0-9]+) secondary=([0-9]+) up=([0-9]+)$',
+                          text, re.M)
+        if not match:
+            raise ValueError('Faltam os contadores do painel.')
+        hits, primary, secondary, up = match.groups()
+        return (f'Alvos {hits}, principais {primary}, secundários {secondary}, '
+                f'liberações {up}')
+
+    previous = '\n'.join(versions + stages[0])
+    result = []
+    for idx in range(1, len(stages) + 1):
+        current = '\n'.join(versions + stages[idx]) if idx in stages else report
+        result.append(f'Etapa {idx}  {summary(current)}')
+        result.extend(differences(previous, current))
+        previous = current
+    return result
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('antes', type=Path)
-    parser.add_argument('depois', type=Path)
+    parser.add_argument('depois', type=Path, nargs='?')
     args = parser.parse_args()
     try:
-        print(*differences(args.antes.read_text(), args.depois.read_text()), sep='\n')
+        before = args.antes.read_text()
+        rows = differences(before, args.depois.read_text()) if args.depois else session(before)
+        print(*rows, sep='\n')
     except (OSError, ValueError) as error:
         parser.error(str(error))

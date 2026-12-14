@@ -24,6 +24,10 @@ def input_status(report):
         if line in ('bluetooth_server running', 'bluetooth_server not_observed'):
             yield 'Servidor Bluetooth  ' + ('observado' if line.endswith('running')
                                             else 'não observado na coleta')
+        if line in ('probook/i2c AMDI0010-rx', 'audio_output sent', 'audio_output failed'):
+            yield line
+        if re.fullmatch(r'panel hits=[0-9] primary=\d{1,10} secondary=\d{1,10} up=\d{1,10}', line):
+            yield line
         if re.fullmatch(r'audio_(input|test) [a-z_]+(?:=-?[0-9]+| channels=[0-9]+ rate=[0-9]+)?', line):
             yield line
         if re.fullmatch(r'ELAN-events /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '

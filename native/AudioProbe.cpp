@@ -3,9 +3,33 @@
 #include <MediaRecorder.h>
 #include <MediaRoster.h>
 #include <OS.h>
+#include <SoundPlayer.h>
+#include "ProBookTone.h"
 #include <stdio.h>
 #include <string.h>
 #include "AudioLevel.h"
+
+static void Play(void* cookie, void* buffer, size_t bytes, const media_raw_audio_format& fmt)
+{
+    memset(buffer, 0, bytes);
+    if (fmt.format == media_raw_audio_format::B_AUDIO_FLOAT && fmt.channel_count == 2
+        && fmt.frame_rate == 48000 && fmt.byte_order == B_MEDIA_HOST_ENDIAN)
+        static_cast<ProBookTone*>(cookie)->Fill(static_cast<float*>(buffer), bytes / 8);
+}
+
+static bool Tone()
+{
+    ProBookTone tone;
+    media_raw_audio_format fmt = {48000, 2, media_raw_audio_format::B_AUDIO_FLOAT,
+        B_MEDIA_HOST_ENDIAN, 0};
+    BSoundPlayer player(&fmt, "ProBook output test", Play, nullptr, &tone);
+    if (player.InitCheck() != B_OK || player.Start() != B_OK)
+        return false;
+    player.SetHasData(true);
+    snooze(1300000);
+    player.Stop();
+    return tone.frame >= 38400;
+}
 
 struct Meter {
     int32 peak = -1;
@@ -71,6 +95,10 @@ int main(int argc, char** argv)
 {
     bool test = argc == 2 && strcmp(argv[1], "--test") == 0;
     BApplication app("application/x-vnd.wkoch-ProBookAudio");
+    if (argc == 2 && strcmp(argv[1], "--tone") == 0) {
+        puts(Tone() ? "audio_output sent" : "audio_output failed");
+        return 0;
+    }
     status_t status = B_OK;
     BMediaRoster* roster = BMediaRoster::Roster(&status);
     if (roster == nullptr) {

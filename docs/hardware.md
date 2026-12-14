@@ -89,7 +89,7 @@ O ponteiro acompanhou o dedo na tela, mas foi preciso tocar quatro ou mais vezes
 
 O [quarto patch](../patches/0004-elan-clicks.patch) considera o comportamento do [componente de entrada para tablet](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/input_server/devices/tablet/TabletInputDevice.cpp), que ignora eventos sem contato. Para um dedo na coleção de tela tátil, o driver envia o botão principal ao encostar e uma liberação na última posição válida ao levantar. O caminho de mouse do touchpad conta novos acionamentos por botão, preservando o mapeamento do dispositivo. O tratamento pressupõe que o firmware informe os cliques. Não implementa reconhecimento de gestos.
 
-Após um pacote válido, a próxima consulta pode começar a partir de 4 ms do início da anterior. Em repouso, o intervalo mínimo continua em 8 ms. Após erro, o driver aguarda 50 ms. A duração das leituras e os acionamentos agora aparecem no relatório. O [roteiro de teste](validacao.md#teste-dirigido-da-versão-050) separa os eventos do driver dos recebidos pelo painel.
+Após um pacote válido, a próxima consulta pode começar a partir de 4 ms do início da anterior. Em repouso, o intervalo mínimo continua em 8 ms. Após erro, o driver aguarda 50 ms. A duração das leituras e os acionamentos agora aparecem no relatório. O [roteiro de teste](validacao.md#validação-da-versão-060) separa os eventos do driver dos recebidos pelo painel.
 
 O teste de microfone consulta a entrada padrão do Media Kit e só inicia captura sob comando. Durante quatro segundos, mede a variação por canal em cada bloco recebido. Não salva as amostras. Ainda é preciso validar o microfone, a latência e os cliques no ProBook.
 
@@ -100,3 +100,27 @@ As duas imagens iniciaram por USB e por NVMe com UEFI no QEMU. Os contadores do 
 Em um teste separado com HDA emulado, o Gravador abriu, mas terminou a primeira tentativa com a reprodução desabilitada. Na base usada, [BMediaRecorder::Start](https://github.com/haiku/haiku/blob/r1beta6/src/kits/media/MediaRecorder.cpp) inicia o relógio de uma entrada que também é fonte de tempo. O [MultiAudioNode](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/media/media-add-ons/multi_audio/MultiAudioNode.cpp) exige o estado `B_STARTED` para enviar dados. O botão do painel solicita também a partida desse nó de entrada.
 
 Com essa mudança, o painel distinguiu silêncio de um tom sintético de 440 Hz. Ao reabrir o Gravador após o teste do painel, a reprodução ficou disponível mesmo com a entrada silenciosa. Com o tom, o Gravador exibiu a forma de onda e o cursor de reprodução avançou. O procedimento não altera o aplicativo Gravador nem confirma qual microfone físico está selecionado.
+
+## Teste físico da versão 0.5.0
+
+Quatro relatórios do mesmo boot permitem separar as etapas. Os valores da tabela são diferenças entre coletas consecutivas. As leituras lentas levaram pelo menos 20 ms e incluem os períodos em que a superfície estava em repouso.
+
+| Etapa | Pacotes da tela | Pacotes do touchpad | Leituras lentas da tela | Leituras lentas do touchpad |
+| --- | ---: | ---: | ---: | ---: |
+| Nove alvos | 40 | 0 | 77 de 758 | 5 de 5385 |
+| Touchpad | 0 | 1661 | 96 de 1033 | 13 de 7313 |
+| Áudio | 0 | 0 | 86 de 2751 | 30 de 7163 |
+
+O usuário tentou os nove alvos uma vez e viu aproximadamente metade ficar verde. O driver entregou 39 movimentos da tela e contou seis acionamentos e seis liberações. No touchpad, contou seis acionamentos principais, seis liberações do principal e um acionamento secundário. Houve pausas recorrentes de aproximadamente um segundo, intercaladas com alguns segundos de movimento fluido. Não houve descarte de fila. O único erro de transporte novo ocorreu na tela durante a etapa de áudio.
+
+Antes dos testes, o máximo acumulado já era de 500453 µs no touchpad e 1000963 µs na tela. A duração de cada pausa percebida não foi medida. A entrada padrão anunciou dois canais e 192000 Hz. O teste do painel recebeu blocos com variação inferior a um milésimo da amplitude de referência por bloco (`flat`). Na gravação posterior, o Gravador mostrou forma de onda e controles ativos, com o volume de reprodução perto do mínimo na captura. A voz não foi ouvida. As medições cobrem momentos distintos.
+
+## Alterações da versão 0.6.0
+
+O [quinto patch](../patches/0005-amdi0010-rx.patch) atua no [controlador I²C da base](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/busses/i2c/pch/pch_i2c.cpp). A implementação original habilita a interrupção de recepção antes de registrar a espera e pode aguardar 500 ms antes de conferir a fila. Os máximos observados são compatíveis com esse atraso, mas os relatórios não identificam a causa com certeza.
+
+Na imagem experimental, o pacote `probook_i2c` fornece também `pch_i2c` no mesmo caminho do sistema. O [novo tratamento](../native/ProBookRx.h) é habilitado apenas para o controlador ACPI `AMDI0010`. Ele verifica os dados disponíveis, registra a espera antes de habilitar a interrupção e volta a consultar a fila a cada 2 ms se a notificação faltar. Preserva o limite de 500 ms por espera sem dados. O marcador `probook/i2c AMDI0010-rx` no relatório identifica o registro do controlador modificado. O pacote experimental usa o atributo `system_package` porque o [packagefs](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/file_systems/packagefs/package/PackageNode.cpp) dá precedência ao pacote do sistema e, em caso de empate, ao arquivo mais recente. A verificação de boot confere o marcador no binário visível. A mudança pode afetar outros periféricos desse controlador. A imagem básica mantém o módulo original.
+
+O painel registra os totais dos alvos e dos botões no momento de salvar. O teste de saída envia dois tons curtos ao mixer sem alterar o volume. O resultado `sent` não garante que os alto-falantes emitiram som.
+
+Na máquina virtual, o painel registrou na mesma sessão nove alvos em nove cliques, depois um alvo em dois cliques sobre o mesmo ponto. O último arquivo guardou as duas rodadas mesmo após zerar a tela. Os testes do controlador simulam fila já preenchida, chegada antes de dormir, notificação perdida, despertar sem dados e prazo esgotado. O áudio emulado distinguiu a entrada silenciosa e os dois tons de saída foram medidos a 440 e 660 Hz. Esses testes não medem a latência física nem confirmam a captura de voz no HP.

@@ -13,15 +13,19 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
-## Teste dirigido da versão 0.5.0
+## Validação da versão 0.6.0
 
-Se já testou a versão 0.4.0, use somente **probook-i2c.img**. Escolha Brazilian (ABNT2) na tela inicial e entre em *Try Haiku*. Abra o **ProBook** e use o mouse USB para os botões do painel. Faça tudo na mesma inicialização, sem fechar o painel.
+Use primeiro `python3 tools/probook.py verify` no Linux de desenvolvimento. O teste automatizado inicia as duas imagens por USB e NVMe virtuais, verifica a variante do controlador, o teclado físico emulado e o virtual. No boot USB experimental, o QEMU também simula uma entrada HDA silenciosa e uma saída sem acesso ao áudio do computador. O teste abre o painel, clica nos nove alvos, repete dois cliques no mesmo alvo, salva quatro arquivos e verifica se o último mantém as etapas anteriores. As verificações de software podem ser repetidas sem o HP.
 
-1. Salve um relatório antes de usar o touchpad e a tela.
-2. **Tela** — toque com um dedo uma vez em cada alvo, levantando o dedo entre os toques. Não repita os que falharem. Anote quantos ficaram verdes e os três contadores. O esperado é **Principal 9, Secundário 0, Liberações 9**. Confira também se um toque em **Reiniciar teste** basta para zerar o painel.
-3. **Touchpad** — mova o ponteiro devagar e depois rapidamente. Anote se ainda há pausas. Deixe o ponteiro dentro da área azul e pressione uma vez o canto inferior esquerdo, depois o direito, soltando a cada vez. Anote qual contador avançou em cada clique. Por fim dê dois toques leves rápidos com um dedo, sem pressionar mecanicamente, e anote quantos cliques foram registrados. Se necessário, zere com o mouse USB entre as etapas. **Liberações** inclui ambos os botões.
-4. **Microfone** — feche o Gravador e clique em **Testar microfone (4 s)**. Fale até aparecer o resultado. Anote a mensagem. Só depois use **Abrir gravador**, mesmo se o painel indicar silêncio. Grave alguns segundos, pare e confira se o botão de reprodução ficou disponível e se dá para ouvir sua voz. Essa ordem permitiu gravar na máquina virtual. O resultado no HP ainda é desconhecido.
-5. Salve o segundo relatório pelo botão do mesmo painel após o resultado. Guarde os dois arquivos fora da mídia de boot, na ordem, com as observações dos testes. Não é preciso compartilhar áudio.
+### Coleta única no notebook
+
+Reserve uma coleta física para dúvidas sobre o comportamento real do hardware. Use a imagem experimental em *Try Haiku* com Brazilian (ABNT2). O painel captura os contadores ao abrir. **Reiniciar teste** registra os contadores antes de zerar a área e mantém até oito rodadas anteriores na mesma janela. Os totais do driver são cumulativos. O histórico do painel fica em memória até fechar a janela.
+
+- Para a entrada, toque uma vez em cada alvo e use **Reiniciar teste**. Mova o ponteiro pelo touchpad e use os cliques habituais na área azul. Os botões do painel podem ser acionados pelo mouse USB.
+- Se a investigação for de áudio, **Testar saída** envia dois tons em volume moderado ao sistema. Com o Gravador fechado, **Testar microfone (4 s)** mede a entrada. Para conferir a voz, abra o Gravador depois, grave e verifique o volume de reprodução do próprio Gravador e do sistema. Aumente gradualmente se necessário.
+- **Salvar relatório na Área de Trabalho** uma vez ao final basta. O relatório inclui o total de alvos verdes, botões e liberações a cada etapa. O painel conta eventos recebidos na área azul, inclusive do mouse USB. Não é preciso tirar fotos nem salvar uma coleta inicial.
+
+Analise um arquivo com `python3 tools/interval.py arquivo`. A linha `panel` representa o estado atual e as linhas `snapshot` guardam a abertura e as rodadas encerradas. Se mais de oito rodadas forem encerradas, o primeiro intervalo acumula também as antigas. O relatório da versão 0.5.0 tinha só os contadores do driver. Não é possível recuperar dele o número exato de alvos verdes.
 
 O comando `python3 tools/interval.py antes depois` compara os arquivos no Linux. Use arquivos do mesmo boot e na ordem indicada. O comparador rejeita versões diferentes e contadores que diminuíram, mas não detecta todo reinício. Em `ELAN-events`, `primary` e `secondary` contam acionamentos por caminho e `up` conta apenas as liberações do botão principal no driver. `slow20ms` conta leituras de pelo menos 20 ms por dispositivo. Consulte `max_us` diretamente no relatório para a leitura mais longa desde o início. O painel conta os eventos recebidos na área de teste, inclusive os do mouse USB.
 
