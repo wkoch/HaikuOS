@@ -160,10 +160,12 @@ def main():
         import verify
         verify.run(lock, CACHE, OUT)
     else:
+        import browser
         import check_controller
         import media
         kit = prepare(lock)
         check_controller.check(kit)
+        browser.stage(kit, CACHE, lock["branch"])
         media.build(iso(lock), kit, CACHE, OUT)
 
 

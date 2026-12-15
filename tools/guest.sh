@@ -37,6 +37,22 @@ for port in 2 3; do
     cp probook_tools-*.hpkg "$packages/"
     cmp probook_tools-*.hpkg "$packages"/probook_tools-*.hpkg
     if [[ $port == 3 ]]; then
+        # Changes are confined to the second disposable ISO copy.
+        # Keep just one version of each system library on first boot.
+        for pkg in browser/*.hpkg; do
+            name=${pkg##*/}
+            case ${name%%-*} in
+                gcc_syslibs|sqlite|libpng16)
+                    rm -f "$packages/${name%%-*}"-*.hpkg ;;
+                *) [[ ! -e "$packages/$name" ]] ;;
+            esac
+            cp "$pkg" "$packages/"
+            cmp "$pkg" "$packages/$name"
+        done
+        cp probook_browser-*.hpkg "$packages/"
+        cmp probook_browser-*.hpkg "$packages"/probook_browser-*.hpkg
+        cp probook_gpu-*.hpkg "$packages/"
+        cmp probook_gpu-*.hpkg "$packages"/probook_gpu-*.hpkg
         cp probook_i2c-*.hpkg "$packages/"
         cmp probook_i2c-*.hpkg "$packages"/probook_i2c-*.hpkg
         cp probook_teclado-*.hpkg "$packages/"

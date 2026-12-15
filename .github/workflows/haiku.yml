@@ -26,7 +26,7 @@ jobs:
       - name: Testar ferramentas e preparar fontes
         run: |
           python3 -m unittest discover -s tests -v
-          for f in native/*.sh native/probook-report native/probook-abnt2 tools/*.sh; do bash -n "$f"; done
+          for f in native/*.sh native/probook-report native/probook-abnt2 native/firefox-eco tools/*.sh; do bash -n "$f"; done
           python3 tools/probook.py prepare
           python3 tools/check_controller.py --sanitize
       - name: Testar atualização contra a versão publicada
@@ -34,14 +34,15 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           python3 tools/probook.py update
-          if ! git diff --quiet -- release.json; then
+          python3 tools/browser.py update
+          if ! git diff --quiet -- release.json browser.json; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
-            echo '### Nova base disponível' >> "$GITHUB_STEP_SUMMARY"
-            echo 'Revise o diff abaixo e execute `python3 tools/probook.py update` localmente.' >> "$GITHUB_STEP_SUMMARY"
+            echo '### Nova base ou pacotes disponíveis' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Revise o diff abaixo e execute `python3 tools/probook.py update` e `python3 tools/browser.py update` localmente.' >> "$GITHUB_STEP_SUMMARY"
             echo '```diff' >> "$GITHUB_STEP_SUMMARY"
-            git diff -- release.json >> "$GITHUB_STEP_SUMMARY"
+            git diff -- release.json browser.json >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Nova base do Haiku disponível. Os patches foram reaplicados."
+            echo "::notice::Atualização do Haiku ou do navegador disponível. Os patches foram reaplicados."
           fi
       - name: Compilar e testar a base candidata em QEMU
         if: inputs.verify_images || steps.candidate.outputs.changed == 'true'
@@ -50,7 +51,7 @@ jobs:
           KVM_CPU: 'Nehalem,hypervisor=off'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui ovmf mtools dosfstools acl
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui ovmf mtools dosfstools acl ffmpeg
           test -c /dev/kvm || { echo "::error::Runner sem KVM"; exit 1; }
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           python3 tools/probook.py images
@@ -69,6 +70,7 @@ jobs:
             out/media/*.hpkg
             out/media/HPKG-SHA256SUMS
             out/media/release.json
+            browser.json
       - name: Diagnóstico de falha da VM
         if: failure() && (inputs.verify_images || steps.candidate.outputs.changed == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ProBook · Teste de navegação</title>
+<style>
+body { margin: 32px; background: #173344; color: white; font: 22px system-ui }
+video { width: 160px; vertical-align: middle; margin-right: 24px }
+canvas { display: block; margin-top: 22px; border-radius: 8px }
+</style>
+<video src="/probe.webm" muted playsinline preload="auto"></video>
+<span>Haiku · Firefox</span>
+<canvas width="800" height="400"></canvas>
+<script>
+'use strict';
+const video = document.querySelector('video');
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const report = data => fetch('/result', {method:'POST', body:JSON.stringify(data)});
+async function test() {
+    const module = await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
+    if (!module.instance) throw Error('wasm');
+    ctx.fillStyle = '#2175a9';
+    ctx.fillRect(0,0,10,10);
+    if (ctx.getImageData(1,1,1,1).data[1] !== 117) throw Error('canvas');
+    const gl = document.createElement('canvas').getContext('webgl');
+    await video.play();
+    await new Promise((resolve, reject) => {
+        video.onended = resolve;
+        setTimeout(() => reject(Error('video timeout')), 8000);
+    });
+    if (video.currentTime < .7 || video.videoWidth !== 160) throw Error('video');
+    ctx.drawImage(video, 0, 0);
+    if (!ctx.getImageData(0,0,160,90).data.some((v,i) => i%4 === 0 && v > 80))
+        throw Error('pixels');
+    await fetch('/start');
+    let count = 0;
+    const start = performance.now();
+    function draw(now) {
+        const elapsed = now-start;
+        ctx.fillStyle = '#f4f7fa';
+        ctx.fillRect(0,0,800,400);
+        ctx.font = '20px sans-serif';
+        for (let i=0; i<12; i++) {
+            const y = i*40 - (elapsed/8)%40;
+            ctx.fillStyle = i%2 ? '#196962' : '#183648';
+            ctx.fillText('Rolagem de página  ·  ação, café e informação  ·  Haiku', 20, y);
+            ctx.fillRect(600, y-18, 90+60*Math.sin(i+elapsed/500), 18);
+        }
+        count++;
+        if (elapsed < 4000) requestAnimationFrame(draw);
+        else report({ok:true, webgl:!!gl, frames:count, ms:Math.round(elapsed)});
+    }
+    requestAnimationFrame(draw);
+}
+test().catch(err => report({ok:false,error:String(err).slice(0,120)}));
+</script>

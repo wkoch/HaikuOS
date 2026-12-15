@@ -28,6 +28,9 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     for d in input audio graphics net power bluetooth/h2 disk/nvme; do
         if [ -d "/dev/$d" ]; then find "/dev/$d" ! -type d; fi
     done
+    if command -v probook-gpu >/dev/null; then
+        probook-gpu | awk '/^gpu_(pci|boot|display|renderer|gl_pixel) /' || echo "gpu_probe incomplete"
+    fi
     echo "Diagnóstico de entrada"
     if command -v probook-input >/dev/null; then
         probook-input || echo "Contadores indisponíveis"
@@ -77,7 +80,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         echo "keymap other_or_default"
     fi
     echo "Pacotes"
-    for p in /system/packages/{haiku-,probook_,intel_wifi_firmwares-}*.hpkg; do
+    for p in /system/packages/{haiku-,probook_,intel_wifi_firmwares-,firefox-}*.hpkg; do
         if [ -f "$p" ]; then basename "$p"; fi
     done
 } >"$file"

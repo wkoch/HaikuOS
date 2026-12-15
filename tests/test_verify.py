@@ -8,7 +8,7 @@ from tools import verify
 
 class BootResults(unittest.TestCase):
     def test_boot_path_and_variant(self):
-        text = 'boot /dev/disk/usb/0/0/0\nvariant base\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
+        text = 'boot /dev/disk/usb/0/0/0\nvariant base\ngl pixel OK\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         verify.check_status(text, 'usb', False)
         with self.assertRaises(RuntimeError):
             verify.check_status(text, 'nvme', False)
@@ -17,7 +17,12 @@ class BootResults(unittest.TestCase):
 
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
+        text = ('gl pixel OK\ngpu aperture OK\nfirefox normal wasm canvas vp8 OK\n'
+                'firefox eco wasm canvas vp8 OK\n' + text)
         verify.check_status(text, 'nvme', True)
+        for key in ('gpu aperture OK', 'gl pixel OK', 'firefox normal', 'firefox eco'):
+            with self.assertRaises(RuntimeError):
+                verify.check_status(text.replace(key, ''), 'nvme', True)
         usb = text.replace('/nvme/', '/usb/')
         with self.assertRaises(RuntimeError):
             verify.check_status(usb, 'usb', True)
@@ -55,7 +60,7 @@ class Media(unittest.TestCase):
             (path / 'release.json').write_text(json.dumps(lock))
             rows = []
             for name in ['probook.img', 'probook-i2c.img', 'probook_tools-1.hpkg',
-                         'probook_i2c-1.hpkg', 'probook_teclado-1.hpkg']:
+                         'probook_i2c-1.hpkg', 'probook_gpu-1.hpkg', 'probook_browser-1.hpkg', 'probook_teclado-1.hpkg']:
                 (path / name).write_bytes(b'test')
                 rows.append(f'{verify.media.sha256(path / name)}  {name}\n')
             sums = path / 'SHA256SUMS'

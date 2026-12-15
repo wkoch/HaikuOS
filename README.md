@@ -1,27 +1,33 @@
 # Haiku no HP ProBook x360 435 G7
 
-Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C e um teclado virtual PT-BR.
+Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C, um teclado virtual PT-BR, o Firefox nativo e uma sonda PCI de vídeo.
 
 **Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A [versão 0.7.0](docs/hardware.md#alterações-da-versão-070) ajusta as filas do controlador I²C e permite gravar e ouvir um trecho no painel. A [versão 0.8.0](docs/hardware.md#alterações-da-versão-080) acompanha o dedo quando a ordem dos contatos muda. As duas mudanças ainda aguardam confirmação no HP. Mantenha o Linux até validar o hardware e a restauração do backup.
+
+## Navegação na versão 0.9.0
+
+Na imagem experimental, abra **Firefox** no menu de aplicativos para usar o navegador normal. **Firefox Eco** usa um perfil separado, com animações limitadas a cerca de 30 atualizações por segundo. Ele consumiu menos CPU no [teste de rolagem em QEMU](docs/graficos.md). A rolagem fica menos fluida. Os favoritos, contas e extensões de um perfil não aparecem automaticamente no outro.
+
+O driver de vídeo experimental faz a identificação da Radeon em modo de leitura. O envio de comandos à GPU e a decodificação de vídeo por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.8.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.9.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
 | Arquivo em `out/media/` | Conteúdo |
 | --- | --- |
 | `probook.img` | Haiku oficial com o pacote `probook_tools`. Mantém os drivers de fábrica do Haiku. |
-| `probook-i2c.img` | Inclui `probook_i2c` para os dispositivos ELAN observados no ProBook e `probook_teclado`. O teclado virtual fica oculto até você abri-lo. |
+| `probook-i2c.img` | Inclui `probook_i2c` para os dispositivos ELAN observados no ProBook e `probook_teclado`. Acrescenta Firefox, Firefox Eco, as bibliotecas do navegador e a sonda de vídeo. |
 | `*.hpkg` | Pacotes nativos compilados para a base indicada em `release.json`. |
-| `SHA256SUMS` | Somas das duas imagens modificadas e dos três pacotes locais. |
+| `SHA256SUMS` | Somas das duas imagens modificadas e dos cinco pacotes locais. |
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
 
-A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-080) separa os testes automáticos dos que dependem do equipamento físico. **Gravar e ouvir (4 s)** reproduz a captura sem criar arquivo. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
+A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-090) separa os testes automáticos dos que dependem do equipamento físico. **Gravar e ouvir (4 s)** reproduz a captura sem criar arquivo. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 
@@ -35,7 +41,7 @@ O teclado é um pacote separado. Para usá-lo no Haiku instalado sem o driver ex
 
 ## Gerar as imagens no Linux
 
-Use Python 3.11 ou superior, Git e curl. Para montar e verificar as imagens, use G++ com C++17, QEMU x86_64 com suporte ALSA, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 4 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl g++ qemu-system-x86 qemu-system-gui ovmf mtools dosfstools`.
+Use Python 3.11 ou superior, Git e curl. Para montar e verificar as imagens, use G++ com C++17, QEMU x86_64 com suporte ALSA, OVMF, mtools, dosfstools e FFmpeg com libvpx. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 6 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl g++ qemu-system-x86 qemu-system-gui ovmf mtools dosfstools ffmpeg`.
 
 ```bash
 git clone https://github.com/wkoch/HaikuOS.git
@@ -45,20 +51,21 @@ python3 tools/probook.py images
 python3 tools/probook.py verify
 ```
 
-A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO e o código antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
+A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO, o código e os pacotes de [browser.json](browser.json) antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
 
-O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação ABNT2 nas duas variantes e o teclado virtual na experimental. Na variante USB experimental, testa ainda a entrada HDA silenciosa, a saída de áudio e o histórico do painel a cada reinício do teste. Na variante NVMe experimental, injeta um tom sintético e verifica a frequência após a captura e a reprodução. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
+O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação ABNT2 nas duas variantes e o teclado virtual na experimental. Na variante USB experimental, testa ainda a entrada HDA silenciosa, a saída de áudio e o histórico do painel a cada reinício do teste. Na variante NVMe experimental, injeta um tom sintético e verifica a frequência após a captura e a reprodução. Também testa WebAssembly, Canvas, vídeo VP8 e os dois perfis do Firefox em uma página local. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
 
 O cache fica em `~/.cache/haiku-probook/`. Ao recompilar, a mídia anterior é movida para `out/previous-*/media/`. Cada conjunto ocupa cerca de 2,8 GB. Remova os antigos quando não precisar deles. O kit e os logs de teste em `out/` são regenerados. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
 
 ## Atualizar o projeto
 
-A [rotina do GitHub Actions](.github/workflows/haiku.yml) testa as ferramentas e reaplica os patches a cada push. Às segundas-feiras e na execução manual também procura uma base nova e mostra o diff no resumo da execução. Quando detecta uma mudança, compila a nova base e executa os quatro testes de boot. Para repetir mesmo sem mudança, abra [Actions → Haiku x86_64](https://github.com/wkoch/HaikuOS/actions/workflows/haiku.yml), escolha **Run workflow** e marque a opção de compilar e inicializar as imagens. Após o sucesso, o artefato `probook-x86_64` guarda por sete dias os pacotes HPKG, as somas e o manifesto. As imagens completas ficam fora do GitHub. O fluxo não altera a branch principal nem instala nada no notebook.
+A [rotina do GitHub Actions](.github/workflows/haiku.yml) testa as ferramentas e reaplica os patches a cada push. Às segundas-feiras e na execução manual também procura uma base nova e atualizações no HaikuPorts e mostra o diff no resumo da execução. Quando detecta uma mudança, compila a nova base e executa os quatro testes de boot. Para repetir mesmo sem mudança, abra [Actions → Haiku x86_64](https://github.com/wkoch/HaikuOS/actions/workflows/haiku.yml), escolha **Run workflow** e marque a opção de compilar e inicializar as imagens. Após o sucesso, o artefato `probook-x86_64` guarda por sete dias os pacotes HPKG, as somas e o manifesto. As imagens completas ficam fora do GitHub. O fluxo não altera a branch principal nem instala nada no notebook.
 
 ```bash
 python3 tools/probook.py check
 python3 tools/probook.py update
-git diff -- release.json
+python3 tools/browser.py update
+git diff -- release.json browser.json
 python3 tools/probook.py images
 python3 tools/probook.py verify
 ```
@@ -66,7 +73,7 @@ python3 tools/probook.py verify
 - `check` retorna 0 para a versão atual, 2 quando há atualização e 1 em caso de erro. A detecção usa o arquivo x86_64 anunciado pelo Haiku, evitando branches de pré-lançamento.
 - `update` compara a soma publicada da ISO e a revisão do ramo da versão. Só grava o novo manifesto se os patches aplicarem. Revise a origem, a soma e o diff. Em caso de conflito, adapte ou retire o patch e teste de novo.
 - `iso` baixa e verifica só a mídia oficial. `prepare` gera só o kit em `out/kit`. Com o ambiente de desenvolvimento correspondente no Haiku, execute `bash build.sh` dentro do kit ou acrescente `--i2c` para compilar também o driver.
-- Teste a nova mídia antes de versionar `release.json`. Guarde uma cópia da mídia anterior. Mantenha o sistema instalado pelo atualizador do Haiku e confira os pacotes locais a cada troca de versão. Uma revisão nova do ramo só atualiza as fontes extraídas. O sistema da imagem segue a ISO publicada.
+- Teste a nova mídia antes de versionar `release.json` e `browser.json`. Guarde uma cópia da mídia anterior. Mantenha o sistema instalado pelo atualizador do Haiku e confira os pacotes locais a cada troca de versão. Uma revisão nova do ramo só atualiza as fontes extraídas. O sistema da imagem segue a ISO publicada.
 
 ## Base e limites
 

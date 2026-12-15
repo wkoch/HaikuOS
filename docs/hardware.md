@@ -5,7 +5,7 @@ Configuração de referência da [HP Brasil](https://www.hp.com/br-pt/shop/probo
 | Componente | Evidência no Haiku R1/beta6 | O que falta comprovar |
 | --- | --- | --- |
 | CPU, UEFI e SSD | Imagem x86_64, carregador EFI e `nvme_disk` | ACPI da HP, inicialização real, estabilidade e desempenho |
-| Radeon Renoir | [radeon_hd](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/graphics/radeon_hd/driver.cpp) lista 0x1636 e 0x1638 | Funcionamento do acelerador, brilho, HDMI, DisplayPort e vídeo 3D |
+| Radeon Renoir | [radeon_hd](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/graphics/radeon_hd/driver.cpp#L506-L659) inclui 0x1636 em trecho desativado. O HP usou framebuffer | [Sonda PCI e progresso da GPU](graficos.md), brilho, HDMI, DisplayPort e aceleração |
 | Intel AX200 | [iaxwifi200](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/network/wlan/iaxwifi200/dev/pci/if_iwx.c) lista 8086:2723. A imagem inclui `intel_wifi_firmwares` | Carregamento do firmware, associação, velocidade e reconexão |
 | Bluetooth 5 | Pilha e servidor Bluetooth na imagem | Adaptador USB, firmware, pareamento e perfis de áudio |
 | Teclado, touchpad e touchscreen | USB HID, PS/2, `i2c_elan` e [pch_i2c](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/busses/i2c/pch/pch_i2c_acpi.cpp) com AMD0010 e AMDI0010 | Verificar barramento, IDs, ponteiro, gestos, teclas Fn e iluminação |

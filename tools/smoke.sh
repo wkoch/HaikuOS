@@ -13,11 +13,21 @@ report=$(probook-report)
 cp "$report" report.txt
 # Remember the initial CLI report so the panel test ignores it.
 baseline="$report"
+grep -qx 'gpu_gl_pixel ok' report.txt
+grep -q '^gpu_renderer .' report.txt
+echo 'gl pixel OK'
 grep -q "^bluetooth_server " report.txt
 grep -q "^audio_input " report.txt
 grep -q '^probook_tools-' report.txt
 if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "variant i2c"
+    grep -q '^gpu_pci 1234:1111 .*mem=1 ' report.txt
+    grep -q '^gpu_boot .* in_bar0=1$' report.txt
+    grep -q '^probook_gpu-' report.txt
+    grep -q '^probook_browser-' report.txt
+    grep -q '^firefox-' report.txt
+    test -x /system/bin/firefox-eco
+    echo 'gpu aperture OK'
     if ! grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then
         echo "Controlador I2C experimental ausente"
         exit 1
@@ -32,6 +42,8 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "keyboard $typed"
 else
     echo "variant base"
+    grep -qx 'gpu_pci unavailable' report.txt
+    test ! -e /system/bin/firefox-eco
     if grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then exit 1; fi
     test ! -e /system/apps/Teclado
     test ! -e /system/add-ons/input_server/devices/probook_keyboard
@@ -86,5 +98,6 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]] && grep -q '^boot /dev/
     cat replay.txt
     grep -qx 'audio_input signal' replay.txt
     grep -qx 'audio_replay sent' replay.txt
+    python3 -u webtest.py
 fi
 echo PROBOOK_SMOKE_OK

@@ -1,0 +1,11 @@
+#!/bin/bash
+# An independent profile. Leave the default Firefox profile and existing files alone.
+set -eu
+umask 077
+profile="$HOME/config/settings/ProBook-Firefox-Eco"
+if mkdir "$profile" 2>/dev/null; then
+    cp /system/data/probook/eco.js "$profile/user.js"
+else
+    test -d "$profile"
+fi
+exec /system/apps/Firefox/Firefox -no-remote -profile "$profile" "$@"

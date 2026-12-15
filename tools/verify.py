@@ -18,7 +18,7 @@ else:
 def check_artifacts(directory, lock):
     if json.loads((directory / 'release.json').read_text()) != lock:
         raise ValueError('As imagens pertencem a outra base. Recompile antes de testar.')
-    expected = {'probook.img', 'probook-i2c.img', 'probook_tools', 'probook_i2c', 'probook_teclado'}
+    expected = {'probook.img', 'probook-i2c.img', 'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_browser', 'probook_teclado'}
     for line in (directory / 'SHA256SUMS').read_text().splitlines():
         pair = re.fullmatch(r'([0-9a-f]{64})  (probook(?:-i2c)?\.img|probook_\w+-[\w.-]+\.hpkg)', line)
         if not pair:
@@ -40,6 +40,10 @@ def check_status(text, bus, experimental):
             or not any(line.startswith(f'boot /dev/disk/{bus}/') for line in lines)
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
+            or 'gl pixel OK' not in lines
+            or (experimental and 'gpu aperture OK' not in lines)
+            or (experimental and bus == 'nvme' and not
+                {'firefox normal wasm canvas vp8 OK', 'firefox eco wasm canvas vp8 OK'} <= set(lines))
             or (experimental and 'keyboard Ação' not in lines)
             or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
@@ -105,10 +109,18 @@ def boot(image, bus, cache, results):
             f.truncate(128 * 1024**2)
         subprocess.run(['mkfs.fat', '-F32', '-n', 'PROBOOK', exchange], check=True)
         subprocess.run([mcopy, '-i', exchange, Path(__file__).with_name('smoke.sh'), '::'], check=True)
+        replay = experimental and bus == 'nvme'
+        if replay:
+            video = work / 'probe.webm'
+            subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                            'testsrc2=duration=1:size=160x90:rate=12', '-an', '-c:v', 'libvpx',
+                            '-b:v', '70k', '-threads', '1', video], check=True)
+            subprocess.run([mcopy, '-i', exchange, video, Path(__file__).with_name('web.html'),
+                            Path(__file__).with_name('webtest.py'), '::'], check=True)
         device = 'nvme,serial=PROBOOKTEST' if bus == 'nvme' else 'usb-storage'
         (work / 'os.img').symlink_to(image.resolve())
         cmd = ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm' if kvm else 'tcg',
-               '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '2048', '-smp', '2',
+               '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '4096' if replay else '2048', '-smp', '2',
                '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
                '-qmp', 'unix:qmp,server=on,wait=off',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware}',
@@ -120,7 +132,6 @@ def boot(image, bus, cache, results):
             # Silent virtual HDA with no access to the host audio system.
             cmd.extend(['-audiodev', 'none,id=silent', '-device', 'ich9-intel-hda',
                         '-device', 'hda-duplex,audiodev=silent'])
-        replay = experimental and bus == 'nvme'
         env = synthetic_audio.configure(work, cmd) if replay else None
         with subprocess.Popen(cmd, cwd=work, env=env) as vm:
             try:
@@ -143,7 +154,7 @@ def boot(image, bus, cache, results):
                     if experimental and bus == 'usb' and vm.poll() is None:
                         panel_test(monitor, work, results, label)
                     try:
-                        vm.wait(timeout=60 if kvm else 180)
+                        vm.wait(timeout=170 if replay else (60 if kvm else 180))
                     except subprocess.TimeoutExpired:
                         media.capture(monitor, work, results / f'{label}-timeout.ppm')
                         raise

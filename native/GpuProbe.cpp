@@ -1,0 +1,74 @@
+#include <Application.h>
+#include <OS.h>
+#include <vector>
+#include <Screen.h>
+#include <Window.h>
+#include <GLView.h>
+#include <GL/gl.h>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include "Renoir.h"
+
+// Counter snapshots for the isolated browser benchmark. No process names.
+static int Cpu()
+{
+    system_info system {};
+    if (get_system_info(&system) != B_OK || !system.cpu_count)
+        return 1;
+    std::vector<cpu_info> cores(system.cpu_count);
+    if (get_cpu_info(0, system.cpu_count, cores.data()) != B_OK)
+        return 1;
+    bigtime_t total = 0;
+    for (const auto& core : cores)
+        total += core.active_time;
+    printf("%lld %lld %u\n", (long long)system_time(), (long long)total, system.cpu_count);
+    return 0;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--cpu"))
+        return Cpu();
+    BApplication app("application/x-vnd.ProBook.GPU");
+    ProBookGPU::Snapshot s {};
+    int fd = open("/dev/misc/probook_gpu", O_RDONLY);
+    if (fd >= 0 && ioctl(fd, ProBookGPU::kSnapshot, &s, sizeof(s)) == 0) {
+        printf("gpu_pci %04x:%04x revision=%u mem=%u master=%u bar0_kib=%llu "
+               "bar2_kib=%llu bar5_kib=%llu\n", s.vendor, s.device, s.revision,
+               s.memoryEnabled, s.masterEnabled, (unsigned long long)(s.bar0Bytes / 1024),
+               (unsigned long long)(s.bar2Bytes / 1024), (unsigned long long)(s.bar5Bytes / 1024));
+        printf("gpu_boot width=%u height=%u stride=%u in_bar0=%u\n",
+               s.width, s.height, s.stride, s.bootInBar0);
+    } else
+        puts("gpu_pci unavailable");
+    if (fd >= 0)
+        close(fd);
+
+    BScreen screen;
+    accelerant_device_info device {};
+    if (screen.GetDeviceInfo(&device) == B_OK)
+        printf("gpu_display %.32s\n", device.name);
+    fflush(stdout);
+    // Attach a small hidden view to initialize the actual Haiku GL add-on.
+    BRect rect(0, 0, 63, 63);
+    auto* window = new BWindow(rect, "ProBook GPU", B_TITLED_WINDOW, B_NOT_CLOSABLE);
+    auto* view = new BGLView(rect, "probe", B_FOLLOW_NONE, 0, BGL_RGB | BGL_DOUBLE);
+    window->AddChild(view);
+    view->LockGL();
+    const char* name = (const char*)glGetString(GL_RENDERER);
+    if (name)
+        printf("gpu_renderer %.128s\n", name);
+    GLubyte pixel[4] = {};
+    glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    bool ok = name && glGetError() == GL_NO_ERROR && pixel[0] >= 62 && pixel[0] <= 65
+        && pixel[1] >= 126 && pixel[1] <= 129 && pixel[2] >= 190 && pixel[2] <= 193;
+    view->UnlockGL();
+    window->Quit();
+    printf("gpu_gl_pixel %s\n", ok ? "ok" : "unavailable");
+    return ok ? 0 : 1;
+}

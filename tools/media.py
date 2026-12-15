@@ -176,7 +176,7 @@ def build(base, kit, cache, out):
         work = Path(tmp)
         disk = work / 'kit.img'
         with disk.open('wb') as stream:
-            stream.truncate(128 * 1024**2)
+            stream.truncate(384 * 1024**2)
         subprocess.run(['mkfs.fat', '-F32', '-n', 'PROBOOK', disk], check=True)
         subprocess.run([mcopy, '-si', disk, *kit.iterdir(),
                         Path(__file__).with_name('guest.sh'), '::'], check=True)
@@ -218,7 +218,7 @@ def build(base, kit, cache, out):
         subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)
         packages = sorted(work.glob('*.hpkg'))
         if {path.name.split('-')[0] for path in packages} != {
-                'probook_tools', 'probook_i2c', 'probook_teclado'} or len(packages) != 3:
+                'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_browser', 'probook_teclado'} or len(packages) != 5:
             raise RuntimeError('Faltam pacotes na imagem de compilação')
         save_media(variants + packages, kit / 'release.json', out)
         print(out / 'media')

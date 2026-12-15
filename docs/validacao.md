@@ -13,7 +13,9 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
-## Validação da versão 0.8.0
+## Validação da versão 0.9.0
+
+O comando `python3 -m unittest discover -s tests` inclui a identificação PCI, as cópias de pixels em memória e a validação dos pacotes do navegador. No QEMU, `verify` exige um pixel correto na leitura OpenGL nas duas imagens. A experimental deve identificar a placa virtual e confirmar que o framebuffer de boot cabe na região PCI correspondente. O teste NVMe experimental também inicia os dois perfis do Firefox e mede a CPU da VM. Veja [o método e os limites](graficos.md).
 
 No Linux de desenvolvimento, use `python3 tools/probook.py prepare` e `python3 tools/check_controller.py` para simular a recepção do controlador com as fontes do Haiku. O mesmo comando testa [1.024 sequências de toque](hardware.md#alterações-da-versão-080) com o interpretador HID da base selecionada. Ambos os testes rodam na geração das imagens e no GitHub Actions. Para repetir a verificação de memória feita no GitHub, use `python3 tools/check_controller.py --sanitize` com os runtimes ASan e UBSan do GCC instalados.
 
