@@ -9,10 +9,13 @@ class Renoir(unittest.TestCase):
     def test_sdma(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "sdma"
-            subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
-                            "-I", root / "native", root / "tests/sdma_sim.cpp", "-o", binary], check=True)
-            subprocess.run([binary], check=True)
+            for name in ("sdma_sim", "sdma_ring"):
+                with self.subTest(program=name):
+                    binary = Path(tmp) / name
+                    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
+                                    "-I", root / "native", root / f"tests/{name}.cpp",
+                                    "-o", binary], check=True)
+                    subprocess.run([binary], check=True, timeout=30)
 
     def test_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -28,13 +28,15 @@ struct Surface {
     }
 };
 
-// Linear BGRA32 blits from a back buffer to a separate front buffer.
-// Return the number of dwords written. Invalid jobs leave the stream intact.
-inline size_t Blit(const Surface& src, uint32_t sx, uint32_t sy,
+namespace Detail {
+// All checks precede the first emit so a failed reservation cannot
+// partially modify either the linear stream or the circular buffer.
+template<class Emit>
+inline size_t Encode(const Surface& src, uint32_t sx, uint32_t sy,
     const Surface& dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h,
-    uint32_t* words, size_t capacity)
+    size_t capacity, Emit emit)
 {
-    if (!words || !src.Fits(sx, sy, w, h) || !dst.Fits(dx, dy, w, h)
+    if (!src.Fits(sx, sy, w, h) || !dst.Fits(dx, dy, w, h)
         || (src.gpu < dst.gpu+dst.bytes && dst.gpu < src.gpu+src.bytes))
         return 0;
     constexpr uint32_t kMaxBytes = 1 << 22;
@@ -50,19 +52,32 @@ inline size_t Blit(const Surface& src, uint32_t sx, uint32_t sy,
         uint64_t to = dst.At(dx, dy+row);
         for (uint64_t left = length; left;) {
             uint32_t count = left > kMaxBytes ? kMaxBytes : uint32_t(left);
-            words[used++] = 1; // COPY, LINEAR, ordinary (non-TMZ) memory
-            words[used++] = count-1;
-            words[used++] = 0; // little endian
-            words[used++] = uint32_t(from);
-            words[used++] = uint32_t(from >> 32);
-            words[used++] = uint32_t(to);
-            words[used++] = uint32_t(to >> 32);
+            emit(used++, 1); // COPY, LINEAR, ordinary (non-TMZ) memory
+            emit(used++, count-1);
+            emit(used++, 0); // little endian
+            emit(used++, uint32_t(from));
+            emit(used++, uint32_t(from >> 32));
+            emit(used++, uint32_t(to));
+            emit(used++, uint32_t(to >> 32));
             left -= count;
             from += count;
             to += count;
         }
     }
     return used;
+}
+}
+
+// Linear BGRA32 blits from a back buffer to a separate front buffer.
+// Return the number of dwords written. Invalid jobs leave the stream intact.
+inline size_t Blit(const Surface& src, uint32_t sx, uint32_t sy,
+    const Surface& dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h,
+    uint32_t* words, size_t capacity)
+{
+    if (!words)
+        return 0;
+    return Detail::Encode(src, sx, sy, dst, dx, dy, w, h, capacity,
+        [words](size_t i, uint32_t value) { words[i] = value; });
 }
 }
 }

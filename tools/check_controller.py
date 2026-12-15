@@ -17,7 +17,9 @@ def check(kit, sanitize=False):
         header = (kit / 'sim/i2c.h').read_text()
         ops = header[header.index('typedef uint16 i2c_addr;'):header.index('// bus/device handle')]
         (tmp / 'operations.inc').write_text(ops)
-        subprocess.run(['g++', '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
+        flags = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                 '-fno-omit-frame-pointer'] if sanitize else []
+        subprocess.run(['g++', *flags, '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
                         '-I', kit / 'pch', ROOT / 'tests/pch_sim.cpp', '-o', tmp / 'pch'], check=True)
         subprocess.run([tmp / 'pch'], timeout=10, check=True)
 
@@ -26,8 +28,6 @@ def check(kit, sanitize=False):
         (tmp / 'keyboard_mouse_driver.h').write_text(header[header.rindex('typedef struct {', 0, end):end])
         hid = kit / 'hid_shared'
         sources = [hid / f'HID{name}.cpp' for name in ('Parser', 'Collection', 'Report', 'ReportItem')]
-        flags = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
-                 '-fno-omit-frame-pointer'] if sanitize else []
         subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID', '-include', 'SupportDefs.h',
                         '-I', tmp, '-I', ROOT / 'tests/hid', '-I', kit / 'sim', '-I', hid, '-I', kit,
                         ROOT / 'tests/hid_sim.cpp', *sources, '-o', tmp / 'hid'], check=True)
@@ -36,5 +36,5 @@ def check(kit, sanitize=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sanitize', action='store_true', help='Run HID tests under ASan and UBSan')
+    parser.add_argument('--sanitize', action='store_true', help='Run controller and HID tests under ASan and UBSan')
     check(ROOT / 'out/kit', parser.parse_args().sanitize)

@@ -39,6 +39,10 @@ struct Model {
     uint32 mask = 0, errors = 0;
     unsigned issued = 0, consumed = 0, stop = 0, waits = 0;
     bool instant = true, abort = false, blocked = false;
+    // Inject a single byte at each possible position in the transfer.
+    enum Event { None, OnEnable, LostIRQ, Abort, Stall } event = None;
+    unsigned position = 0;
+    bool registered = false;
     std::deque<uint8> tx, rx;
     void arrive() {
         if (abort) { errors |= PCH_IC_INTR_STAT_TX_ABRT; return; }
@@ -53,7 +57,14 @@ bigtime_t system_time() { return m.now; }
 void snooze(bigtime_t us) { m.now += us; }
 void write32(addr_t reg, uint32 val) {
     switch (reg) {
-        case PCH_IC_INTR_MASK: m.mask = val; break;
+        case PCH_IC_INTR_MASK:
+            m.mask = val;
+            if (m.bus.probookRx && (val & PCH_IC_INTR_STAT_RX_FULL)) {
+                assert(m.registered);
+                if (m.event == Model::OnEnable && m.position == m.consumed)
+                    m.arrive();
+            }
+            break;
         case PCH_IC_DATA_CMD:
             assert(val & PCH_IC_DATA_CMD_READ);
             assert(!m.stop);
@@ -81,8 +92,22 @@ uint32 read32(addr_t reg) {
     }
 }
 struct ConditionVariableEntry {
+    ~ConditionVariableEntry() { m.registered = false; }
     int Wait(int, bigtime_t us) {
         assert(++m.waits < 10000);
+        if (m.event != Model::None) {
+            assert(m.registered && m.mask == PCH_IC_INTR_STAT_RX_FULL && us <= 2000);
+            const bool inject = m.position == m.consumed;
+            if (inject && m.event == Model::Stall) {
+                m.now += us;
+                return B_ERROR;
+            }
+            if (inject && m.event == Model::Abort) m.abort = true;
+            m.arrive();
+            const bool lost = inject && m.event == Model::LostIRQ;
+            m.now += lost ? us : 25;
+            return lost ? B_ERROR : B_OK;
+        }
         // Model a missed notification. Bytes can still arrive during sleep.
         m.now += us;
         m.arrive();
@@ -91,9 +116,9 @@ struct ConditionVariableEntry {
     int Wait(void*, int flags, bigtime_t us) { return Wait(flags, us); }
 };
 struct ConditionVariable {
-    void Add(ConditionVariableEntry*) {}
+    void Add(ConditionVariableEntry*) { assert(!m.registered); m.registered = true; }
     void Publish(void*, const char*) {}
-    void Unpublish() {}
+    void Unpublish() { assert(!m.registered); }
 };
 #include "ProBookRx.h"
 #include "ProBookRead.h"
@@ -141,6 +166,25 @@ int main() {
                     assert(transfer(size) == B_OK);
                     assert(!m.errors && !m.mask);
                 }
+    for (unsigned pos = 0; pos < 64; ++pos) {
+        for (auto event : {Model::OnEnable, Model::LostIRQ, Model::Abort, Model::Stall}) {
+            m = Model();
+            m.instant = false;
+            m.event = event;
+            m.position = pos;
+            const bool failed = event == Model::Abort || event == Model::Stall;
+            assert(transfer(64) == (failed ? B_ERROR : B_OK));
+            assert(!m.mask && !m.registered);
+            if (failed) {
+                assert(m.consumed == pos);
+                assert(m.now == pos*25 + (event == Model::Stall ? 500000 : 25));
+            } else {
+                assert(!m.errors);
+                assert(m.now == 63*25 + (event == Model::LostIRQ ? 2000 : 0));
+            }
+        }
+    }
+    printf("256 byte-position tests: early, lost IRQ, abort and stall OK\n");
     m = Model();
     m.abort = true;
     assert(transfer(8) == B_ERROR && !m.mask && m.now <= 2000);
