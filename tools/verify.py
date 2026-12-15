@@ -10,9 +10,9 @@ import tempfile
 import time
 
 if __package__:
-    from . import media, synthetic_audio
+    from . import media, synthetic_audio, video_samples
 else:
-    import media, synthetic_audio
+    import media, synthetic_audio, video_samples
 
 
 def check_artifacts(directory, lock):
@@ -43,7 +43,8 @@ def check_status(text, bus, experimental):
             or 'gl pixel OK' not in lines
             or (experimental and 'gpu aperture OK' not in lines)
             or (experimental and bus == 'nvme' and not
-                {'firefox normal wasm canvas vp8 OK', 'firefox eco wasm canvas vp8 OK'} <= set(lines))
+                {f'firefox {mode} {checks} OK' for mode in ('normal', 'eco')
+                 for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1')} <= set(lines))
             or (experimental and 'keyboard Ação' not in lines)
             or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
@@ -115,7 +116,8 @@ def boot(image, bus, cache, results):
             subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i',
                             'testsrc2=duration=1:size=160x90:rate=12', '-an', '-c:v', 'libvpx',
                             '-b:v', '70k', '-threads', '1', video], check=True)
-            subprocess.run([mcopy, '-i', exchange, video, Path(__file__).with_name('web.html'),
+            samples = video_samples.generate(work)
+            subprocess.run([mcopy, '-i', exchange, video, *samples, Path(__file__).with_name('web.html'),
                             Path(__file__).with_name('webtest.py'), '::'], check=True)
         device = 'nvme,serial=PROBOOKTEST' if bus == 'nvme' else 'usb-storage'
         (work / 'os.img').symlink_to(image.resolve())
@@ -154,7 +156,7 @@ def boot(image, bus, cache, results):
                     if experimental and bus == 'usb' and vm.poll() is None:
                         panel_test(monitor, work, results, label)
                     try:
-                        vm.wait(timeout=170 if replay else (60 if kvm else 180))
+                        vm.wait(timeout=245 if replay else (60 if kvm else 180))
                     except subprocess.TimeoutExpired:
                         media.capture(monitor, work, results / f'{label}-timeout.ppm')
                         raise

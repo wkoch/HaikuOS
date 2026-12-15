@@ -1,0 +1,25 @@
+import unittest
+
+from tools.webtest import load_percent, check_video
+
+
+class GuestMeter(unittest.TestCase):
+    def test_average_across_virtual_cores(self):
+        self.assertEqual(load_percent((1, 44, 2), (101, 94, 2)), 25)
+        self.assertEqual(load_percent((1, 44, 4), (101, 444, 4)), 100)
+
+    def test_video_results(self):
+        results = {name: dict(status='played', total=150, dropped=1, ms=5000)
+                   for name in ('h264', 'av1', 'vp9')}
+        check_video(results)
+        for invalid in (dict(status='failed'), dict(total=0), dict(dropped=150), dict(ms=20)):
+            with self.assertRaises(RuntimeError):
+                check_video({**results, 'av1': {**results['av1'], **invalid}})
+        del results['vp9']
+        with self.assertRaises(RuntimeError):
+            check_video(results)
+
+    def test_invalid_intervals(self):
+        for end in ((1, 50, 2), (3, 52, 1), (10, 21, 2)):
+            with self.assertRaises(RuntimeError):
+                load_percent((1, 44, 2), end)

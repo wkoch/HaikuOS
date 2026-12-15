@@ -12,7 +12,27 @@ def cpu():
     return tuple(map(int, values.split()))
 
 
-FILES = {'/': ('text/html; charset=utf-8', 'web.html'), '/probe.webm': ('video/webm', 'probe.webm')}
+FILES = {'/': ('text/html; charset=utf-8', 'web.html'), '/probe.webm': ('video/webm', 'probe.webm'),
+         '/vp9.webm': ('video/webm', 'vp9.webm'), '/av1.webm': ('video/webm', 'av1.webm'),
+         '/h264.mp4': ('video/mp4', 'h264.mp4')}
+
+
+def check_video(samples):
+    if set(samples) != {'h264', 'vp9', 'av1'}:
+        raise RuntimeError('Missing video tests')
+    for codec, sample in samples.items():
+        if (sample['status'] != 'played' or sample['total'] != 150
+                or not 0 <= sample['dropped'] < 150 or sample['ms'] < 4500):
+            raise RuntimeError(f'Incomplete playback: {codec}')
+
+
+def load_percent(start, end):
+    t0, u0, cores = start
+    t1, u1, end_cores = end
+    if t1 <= t0 or u1 < u0 or not cores or cores != end_cores:
+        raise RuntimeError('Invalid CPU sample')
+    return (u1 - u0)*100 / ((t1 - t0)*cores)
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -37,20 +57,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if self.path != '/result' or not 1 <= int(self.headers['Content-Length']) <= 1024:
+        if self.path not in ('/result', '/video') or not 1 <= int(self.headers['Content-Length']) <= 1024:
             self.send_error(400)
             return
         self.server.end = cpu()
-        self.server.result = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        result = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/video':
+            codec = result['codec']
+            load = load_percent(self.server.started, self.server.end)
+            print(f"video {self.server.mode} {codec} status={result['status']} "
+                  f"total={result['total']} dropped={result['dropped']} "
+                  f"ms={result['ms']} vm_cpu={load:.1f}%", flush=True)
+            self.server.video[codec] = result
+        else:
+            self.server.result = result
         self.send_response(204)
         self.end_headers()
-        self.server.done.set()
+        if self.path == '/result':
+            self.server.done.set()
 
 
 def run(mode):
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.done = threading.Event()
         server.started = None
+        server.mode = mode
+        server.video = {}
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = 'http://127.0.0.1:%d/' % server.server_port
@@ -64,18 +96,18 @@ def run(mode):
         with open('firefox-' + mode + '.log', 'w') as log:
             firefox = subprocess.Popen(cmd, stdout=log, stderr=log)
             try:
-                if not server.done.wait(55):
+                if not server.done.wait(95):
                     raise RuntimeError('Firefox timeout')
                 result = server.result
                 print('firefox result', result, flush=True)
                 if (not result['ok'] or not server.started or result['frames'] < 5
                         or result['ms'] < 4000):
                     raise RuntimeError('Browser test incomplete')
-                t0, u0, cores = server.started
-                t1, u1, end_cores = server.end
-                if t1 <= t0 or u1 < u0 or cores != end_cores:
-                    raise RuntimeError('Invalid CPU sample')
-                load = (u1 - u0)*100 / ((t1 - t0)*cores)
+                if not result['webgl']:
+                    raise RuntimeError('WebGL pixel readback failed')
+                check_video(server.video)
+                print(f'firefox {mode} webgl h264 vp9 av1 OK', flush=True)
+                load = load_percent(server.started, server.end)
                 hz = 1000*result['frames']/result['ms']
                 print(f'firefox {mode} fps={hz:.1f} vm_cpu={load:.1f}% webgl={result["webgl"]}', flush=True)
                 print(f'firefox {mode} wasm canvas vp8 OK', flush=True)

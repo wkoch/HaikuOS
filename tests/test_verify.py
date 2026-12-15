@@ -17,7 +17,8 @@ class BootResults(unittest.TestCase):
 
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
-        text = ('gl pixel OK\ngpu aperture OK\nfirefox normal wasm canvas vp8 OK\n'
+        text = ('firefox normal webgl h264 vp9 av1 OK\nfirefox eco webgl h264 vp9 av1 OK\n'
+                'gl pixel OK\ngpu aperture OK\nfirefox normal wasm canvas vp8 OK\n'
                 'firefox eco wasm canvas vp8 OK\n' + text)
         verify.check_status(text, 'nvme', True)
         for key in ('gpu aperture OK', 'gl pixel OK', 'firefox normal', 'firefox eco'):

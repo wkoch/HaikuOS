@@ -1,0 +1,20 @@
+"""Generate short, local, silent streams of the same scene for the guest browser."""
+from pathlib import Path
+import subprocess
+
+
+def generate(folder):
+    specs = [
+        ('h264.mp4', 'libx264', ['-preset', 'veryfast', '-movflags', '+faststart']),
+        ('vp9.webm', 'libvpx-vp9', ['-deadline', 'realtime', '-cpu-used', '7', '-row-mt', '1']),
+        ('av1.webm', 'libaom-av1', ['-usage', 'realtime', '-cpu-used', '8', '-row-mt', '1']),
+    ]
+    files = []
+    for name, encoder, args in specs:
+        path = Path(folder) / name
+        subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'lavfi',
+                        '-i', 'testsrc2=duration=5:size=1920x1080:rate=30', '-an', '-pix_fmt',
+                        'yuv420p', '-c:v', encoder, *args, '-g', '30', '-b:v', '4M',
+                        '-threads', '4', path], timeout=180, check=True)
+        files.append(path)
+    return files

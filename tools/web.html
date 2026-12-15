@@ -15,6 +15,48 @@ const video = document.querySelector('video');
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const report = data => fetch('/result', {method:'POST', body:JSON.stringify(data)});
+async function playback(codec, file) {
+    const blob = await (await fetch('/' + file)).blob();
+    const src = URL.createObjectURL(blob);
+    const sample = {codec, status:'unsupported', total:0, dropped:0, ms:0};
+    video.style.width = 'min(960px, 90vw)';
+    const label = document.querySelector('span');
+    label.textContent = 'Firefox · ' + codec.toUpperCase() + ' · 1080p';
+    await fetch('/start');
+    const start = performance.now();
+    let timer;
+    try {
+        await new Promise((resolve, reject) => {
+            video.onended = resolve;
+            video.onerror = () => reject(Error('decode'));
+            timer = setTimeout(() => reject(Error('timeout')), 12000);
+            video.src = src;
+            video.play().catch(reject);
+        });
+        const quality = video.getVideoPlaybackQuality();
+        sample.total = quality.totalVideoFrames;
+        sample.dropped = quality.droppedVideoFrames;
+        ctx.drawImage(video, 0, 0, 160, 90);
+        const pixels = ctx.getImageData(0,0,160,90).data;
+        if (video.currentTime >= 4.8 && video.videoWidth === 1920 && video.videoHeight === 1080
+                && sample.total > sample.dropped && pixels.some((v,i) => i%4 === 0 && v > 80))
+            sample.status = 'played';
+        else sample.status = 'incomplete';
+    } catch (e) {
+        sample.status = e.message === 'timeout' ? 'timeout' : 'failed';
+    } finally {
+        clearTimeout(timer);
+        sample.ms = Math.round(performance.now()-start);
+        await fetch('/video', {method:'POST', body:JSON.stringify(sample)});
+        video.onended = video.onerror = null;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        URL.revokeObjectURL(src);
+        video.style.width = '';
+        label.textContent = 'Haiku · Firefox';
+    }
+}
 async function test() {
     const module = await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
     if (!module.instance) throw Error('wasm');
@@ -22,6 +64,14 @@ async function test() {
     ctx.fillRect(0,0,10,10);
     if (ctx.getImageData(1,1,1,1).data[1] !== 117) throw Error('canvas');
     const gl = document.createElement('canvas').getContext('webgl');
+    let webgl = false;
+    if (gl) {
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        webgl = gl.getError() === gl.NO_ERROR && pixel.join() === '0,255,0,255';
+    }
     await video.play();
     await new Promise((resolve, reject) => {
         video.onended = resolve;
@@ -31,6 +81,9 @@ async function test() {
     ctx.drawImage(video, 0, 0);
     if (!ctx.getImageData(0,0,160,90).data.some((v,i) => i%4 === 0 && v > 80))
         throw Error('pixels');
+    await playback('h264','h264.mp4');
+    await playback('vp9','vp9.webm');
+    await playback('av1','av1.webm');
     await fetch('/start');
     let count = 0;
     const start = performance.now();
@@ -47,7 +100,7 @@ async function test() {
         }
         count++;
         if (elapsed < 4000) requestAnimationFrame(draw);
-        else report({ok:true, webgl:!!gl, frames:count, ms:Math.round(elapsed)});
+        else report({ok:true, webgl, frames:count, ms:Math.round(elapsed)});
     }
     requestAnimationFrame(draw);
 }
