@@ -1,0 +1,162 @@
+--- a/hid_shared/TabletProtocolHandler.h
++++ b/hid_shared/TabletProtocolHandler.h
+@@ -11,7 +11,7 @@
+ #include <InterfaceDefs.h>
+ 
+ #include "ProtocolHandler.h"
+-#include "ProBookPointer.h"
++#include "ProBookContacts.h"
+ 
+ 
+ class HIDCollection;
+@@ -30,7 +30,7 @@
+ public:
+ 								TabletProtocolHandler(HIDReport &report,
+ 									HIDReportItem &xAxis,
+-									HIDReportItem &yAxis, bool touchScreen);
++									HIDReportItem &yAxis, HIDCollection &collection);
+ 
+ 	static	void				AddHandlers(HIDDevice &device,
+ 									HIDCollection &collection,
+@@ -40,7 +40,7 @@
+ 									size_t length);
+ 
+ private:
+-			ProBookELAN::Touch fTouch;
++			ProBookELAN::Contacts fTouch;
+ 			bool fIsScreen;
+ 			status_t			_ReadReport(void *buffer, uint32 *cookie);
+ 
+--- a/hid_shared/TabletProtocolHandler.cpp
++++ b/hid_shared/TabletProtocolHandler.cpp
+@@ -26,11 +26,12 @@
+ 
+ 
+ TabletProtocolHandler::TabletProtocolHandler(HIDReport &report,
+-	HIDReportItem &xAxis, HIDReportItem &yAxis, bool touchScreen)
++	HIDReportItem &xAxis, HIDReportItem &yAxis, HIDCollection &collection)
+ 	:
+ 	ProtocolHandler(report.Device(), "input/tablet/" DEVICE_PATH_SUFFIX "/",
+ 		0),
+-	fIsScreen(touchScreen),
++	fIsScreen(collection.UsagePage() == B_HID_USAGE_PAGE_DIGITIZER
++		&& collection.UsageID() == B_HID_UID_DIG_TOUCH_SCREEN),
+ 	fReport(report),
+ 
+ 	fXAxis(xAxis),
+@@ -84,6 +85,11 @@
+ 
+ 	fTip = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+ 		B_HID_UID_DIG_TIP_SWITCH);
++
++	if (fIsScreen && fTip != NULL) {
++		fTouch.Init(collection, report, fTip, fXAxis, fYAxis);
++		fTouchSlots = fTouch.Size();
++	}
+ 
+ 	fInRange = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+ 		B_HID_UID_DIG_IN_RANGE);
+@@ -174,9 +180,7 @@
+ 			continue;
+ 
+ 		ProtocolHandler *newHandler = new(std::nothrow) TabletProtocolHandler(
+-			*inputReport, *xAxis, *yAxis,
+-			collection.UsagePage() == B_HID_USAGE_PAGE_DIGITIZER
+-				&& collection.UsageID() == B_HID_UID_DIG_TOUCH_SCREEN);
++			*inputReport, *xAxis, *yAxis, collection);
+ 		if (newHandler == NULL) {
+ 			TRACE("failed to allocated tablet protocol handler\n");
+ 			continue;
+@@ -249,7 +253,8 @@
+ status_t
+ TabletProtocolHandler::_ReadReport(void *buffer, uint32 *cookie)
+ {
+-	status_t result = fReport.WaitForReport(B_INFINITE_TIMEOUT);
++	status_t result = fReport.WaitForReport(B_INFINITE_TIMEOUT,
++		&fTouch.pending);
+ 	if (result != B_OK) {
+ 		if (fReport.Device()->IsRemoved()) {
+ 			TRACE("device has been removed\n");
+@@ -271,27 +276,12 @@
+ 	}
+ 
+ 	if (fIsScreen && fTip != NULL) {
+-		// Use the first finger's tip and the matching first X/Y pair.
+-		// Do not OR other contacts into the same logical button.
+-		bool validTip = fTip->Extract() == B_OK && fTip->Valid();
+-		bool pressed = validTip && (fTip->Data() & 1) != 0;
+-		bool valid = pressed && fXAxis.Extract() == B_OK && fXAxis.Valid()
+-			&& fYAxis.Extract() == B_OK && fYAxis.Valid();
+ 		bool prior = fTouch.pressed;
+-		bool send = validTip && fTouch.Update(pressed, valid,
+-			valid ? fXAxis.ScaledFloatData() : 0,
+-			valid ? fYAxis.ScaledFloatData() : 0);
++		bool send = fTouch.Movement(*(tablet_movement*)buffer, system_time());
+ 		if (send) {
+-			tablet_movement* info = (tablet_movement*)buffer;
+-			memset(info, 0, sizeof(*info));
+-			info->xpos = fTouch.x;
+-			info->ypos = fTouch.y;
+-			info->has_contact = true;
+-			info->buttons = pressed ? 1 : 0;
+-			info->pressure = pressed ? 1.0f : 0.0f;
+-			info->clicks = pressed && !prior ? 1 : 0;
+-			info->timestamp = system_time();
+-			CountEdges(prior, pressed);
++			CountEdges(prior, fTouch.pressed);
++			if (!prior && fTouch.pressed && fTouch.OtherSlot())
++				atomic_add(&fOtherSlot, 1);
+ 		}
+ 		fReport.DoneProcessing();
+ 		return send ? B_OK : B_BUSY;
+--- a/hid_shared/HIDReport.h
++++ b/hid_shared/HIDReport.h
+@@ -59,7 +59,8 @@
+ 		uint32					CountUsages() { return fUsages.Count(); };
+ 
+ #ifndef USERLAND_HID
+-		status_t				WaitForReport(bigtime_t timeout);
++		status_t				WaitForReport(bigtime_t timeout,
++									const bool *pending = NULL);
+ 		void					DoneProcessing();
+ #endif
+ 
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -225,11 +225,14 @@
+ 
+ #ifndef USERLAND_HID
+ status_t
+-HIDReport::WaitForReport(bigtime_t timeout)
++HIDReport::WaitForReport(bigtime_t timeout, const bool *pending)
+ {
+ 	// The I2C transfer runs synchronously. The mouse/tablet handlers retry
+ 	// B_BUSY, checking close and removal in between attempts.
+ 	if (atomic_test_and_set(&fBusyCount, 1, 0) == 0) {
++		// Consume a queued button edge under the same lock as a fresh report.
++		if (pending != NULL && *pending)
++			return B_OK;
+ 		status_t status = fParser->Device()->MaybeScheduleTransfer(this);
+ 		if (status == B_OK)
+ 			return B_OK;
+--- a/hid_shared/ProtocolHandler.h
++++ b/hid_shared/ProtocolHandler.h
+@@ -19,6 +19,7 @@
+ class ProtocolHandler {
+ public:
+ 	int32 fDelivered = 0;
++	int32 fTouchSlots = 0, fOtherSlot = 0;
+ 	int32 fPrimary = 0, fSecondary = 0, fUp = 0;
+ 	void CountEdges(uint32 previous, uint32 buttons);
+ 								ProtocolHandler(HIDDevice *device,
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -224,6 +224,8 @@
+ 		ProBookStats stats = {};
+ 		cookie->handler->Device()->Snapshot(stats);
+ 		stats.delivered = atomic_get(&cookie->handler->fDelivered);
++		stats.touchSlots = cookie->handler->fTouchSlots;
++		stats.otherSlot = atomic_get(&cookie->handler->fOtherSlot);
+ 		stats.primary = atomic_get(&cookie->handler->fPrimary);
+ 		stats.secondary = atomic_get(&cookie->handler->fSecondary);
+ 		stats.up = atomic_get(&cookie->handler->fUp);

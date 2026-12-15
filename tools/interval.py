@@ -9,9 +9,9 @@ def parse(report):
     versions = frozenset(re.findall(r'^(?:haiku-|probook_i2c-)[^\s]+\.hpkg$', report, re.M))
     if len(versions) != 2:
         raise ValueError('São necessários dois relatórios da imagem I²C.')
-    devices, paths, events = {}, {}, {}
+    devices, paths, events, touch = {}, {}, {}, {}
     for line in report.splitlines():
-        row = re.fullmatch(r'(ELAN|ELAN-events) (/dev/input/(?:mouse|tablet)/i2c/\d+) '
+        row = re.fullmatch(r'(ELAN|ELAN-events|ELAN-touch) (/dev/input/(?:mouse|tablet)/i2c/\d+) '
                            r'(04f3:(?:312c|2ad8)) ((?:[a-z0-9_]+=[0-9]+ ?)+)', line)
         if not row:
             continue
@@ -26,6 +26,11 @@ def parse(report):
             # A physical device can export multiple paths. Use its latest sample once.
             if product not in devices or counts['reads'] >= devices[product]['reads']:
                 devices[product] = counts
+        elif kind == 'ELAN-touch':
+            if (set(counts) != {'slots', 'other_slot'} or identity in touch
+                    or not 1 <= counts['slots'] <= 16):
+                raise ValueError('Contadores de toque inválidos.')
+            touch[identity] = counts
         else:
             if set(counts) != {'primary', 'secondary', 'up', 'slow20ms', 'max_us'}:
                 raise ValueError('Contadores de clique incompletos.')
@@ -35,6 +40,10 @@ def parse(report):
     for (product, path), counts in events.items():
         devices[product]['slow20ms'] = max(devices[product].get('slow20ms', 0), counts['slow20ms'])
         paths[product, path].update({k: counts[k] for k in ('primary', 'secondary', 'up')})
+    for identity, counts in touch.items():
+        if identity not in paths:
+            raise ValueError('Contadores de toque sem dispositivo.')
+        paths[identity].update(counts)
     return versions, devices, paths
 
 
@@ -47,7 +56,9 @@ def differences(before, after):
     def delta(a, b):
         if a.keys() != b.keys() or any(b[k] < v for k, v in a.items()):
             raise ValueError('Contadores incompatíveis. Confira a ordem e se houve reinício.')
-        return ' '.join(f'{k}={b[k]-v}' for k, v in a.items())
+        if a.get('slots') != b.get('slots'):
+            raise ValueError('A configuração da tela mudou entre as coletas.')
+        return ' '.join(f'{k}={v if k == "slots" else b[k]-v}' for k, v in a.items())
 
     lines = []
     for product in sorted(devices):

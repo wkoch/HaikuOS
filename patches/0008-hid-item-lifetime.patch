@@ -1,0 +1,47 @@
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -36,6 +36,9 @@
+ 
+ HIDReport::~HIDReport()
+ {
++	// Collections borrow these items. Each belongs to exactly one report.
++	for (int32 i = 0; i < fItems.Count(); ++i)
++		delete fItems[i];
+ }
+ 
+ 
+@@ -107,7 +110,7 @@
+ 		}
+ 	}
+ 
+-	usage_value page;
++	usage_value page = {};
+ 
+ 	if (localState.usage_stack_used > 0) {
+ 		page = localState.usage_stack[0];
+@@ -126,19 +129,17 @@
+ 			fReportSize, globalState.report_size, mainData.data_constant == 0,
+ 			mainData.array_variable == 0, mainData.relative != 0,
+ 			logicalMinimum, logicalMaximum, usage);
+-		if (item == NULL)
+-			TRACE_ALWAYS("no memory when creating report item\n");
++		fReportSize += globalState.report_size;
++		if (item == NULL || fItems.PushBack(item) != B_OK) {
++			delete item;
++			TRACE_ALWAYS("no memory for report item\n");
++			continue;
++		}
+ 
+ 		if (collection != NULL)
+ 			collection->AddItem(item);
+ 		else
+ 			TRACE_ALWAYS("main item not part of a collection\n");
+-
+-		if (fItems.PushBack(item) == B_NO_MEMORY) {
+-			TRACE_ALWAYS("no memory when growing report item list\n");
+-		}
+-
+-		fReportSize += globalState.report_size;
+ 	}
+ 
+ }

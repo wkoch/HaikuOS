@@ -1,0 +1,163 @@
+// Synthetic I2C HID descriptors and reports, decoded by Haiku's own parser.
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "ProBookContacts.h"
+
+struct Finger {
+    uint8 tip, id;
+    uint16 x, y;
+};
+
+struct Screen {
+    HIDParser parser{nullptr};
+    HIDReport* report;
+    HIDReportItem* first;
+    ProBookELAN::Queue queue;
+    ProBookELAN::Contacts touch;
+    unsigned slots;
+    bool flat;
+
+    explicit Screen(unsigned n, bool simple = false) : slots(n), flat(simple)
+    {
+        std::vector<uint8> d = {5,13,9,4,0xa1,1,0x85,2}; // Touch Screen, report 2
+        for (unsigned i = 0; i < slots; ++i) {
+            if (!flat)
+                d.insert(d.end(), {5,13,9,0x22,0xa1,2}); // Finger, logical
+            d.insert(d.end(), {
+                9,0x42,0x15,0,0x25,1,0x75,1,0x95,1,0x81,2, // Tip Switch
+                0x75,7,0x81,3,                                // padding
+                9,0x51,0x25,127,0x75,8,0x81,2,               // Contact ID
+                5,1,9,0x30,9,0x31,0x26,255,15,0x75,16,0x95,2,0x81,2 // X/Y
+            });
+            if (!flat)
+                d.push_back(0xc0);
+        }
+        if (!flat)
+            d.insert(d.end(), {5,13,9,0x54,9,0x56,0x25,127,0x75,8,0x95,2,0x81,2});
+        d.push_back(0xc0);
+        assert(parser.ParseReportDescriptor(d.data(), d.size()) == B_OK);
+        report = parser.FindReport(HID_REPORT_TYPE_INPUT, 2);
+        assert(report && queue.Init(report->ReportSize()));
+        auto* collection = parser.RootCollection()->ChildAtFlat(COLLECTION_APPLICATION, 0);
+        first = report->FindItem(13, 0x42);
+        assert(collection && first);
+        touch.Init(*collection, *report, first, *report->FindItem(1, 0x30),
+            *report->FindItem(1, 0x31));
+        assert(touch.Size() == slots);
+    }
+
+    tablet_movement event = {};
+    bool Move()
+    {
+        const bool prior = touch.pressed;
+        if (!touch.Movement(event, 12345))
+            return false;
+        assert(event.has_contact && event.timestamp == 12345 && !event.switches);
+        assert(event.buttons == touch.pressed && event.pressure == touch.pressed);
+        assert(event.clicks == (!prior && touch.pressed));
+        assert(event.xpos == touch.x && event.ypos == touch.y);
+        return true;
+    }
+
+    bool Feed(uint8 count, Finger a, Finger b = {}, uint8 scan = 0)
+    {
+        assert(!touch.pending);
+        std::vector<uint8> packet = {0, 0, 2};
+        auto append = [&](Finger f) {
+            packet.insert(packet.end(), {f.tip, f.id, uint8(f.x), uint8(f.x >> 8),
+                uint8(f.y), uint8(f.y >> 8)});
+        };
+        append(a);
+        if (slots > 1)
+            append(b);
+        if (!flat)
+            packet.insert(packet.end(), {count, scan});
+        packet[0] = packet.size();
+        uint8 id;
+        const uint8* payload;
+        size_t length;
+        assert(ProBookELAN::Decode(packet.data(), packet.size(), parser.UsesReportIDs(),
+            id, payload, length) == ProBookELAN::Result::Data);
+        assert(id == report->ID() && length == report->ReportSize());
+        bool dropped;
+        assert(queue.Push(payload, length, dropped) && !dropped);
+        report->SetReport(B_OK, queue.Pop(), length);
+        return Move();
+    }
+};
+
+// For each of nine targets, the new touch may precede or follow the old
+// lift. Check all 2^9 orders with both parallel and split reports.
+static void Sweep(unsigned slots)
+{
+    Screen s(slots);
+    for (unsigned order = 0; order < 512; ++order) {
+        Finger previous = {};
+        for (uint8 i = 0; i < 9; ++i) {
+            Finger next{1, uint8(i+1), uint16(500 + 1500*(i%3)), uint16(500 + 1500*(i/3))};
+            const bool second = (order & (1u << i)) != 0;
+            Finger first = second ? previous : next;
+            Finger last = second ? next : previous;
+            if (slots == 1) {
+                assert(!s.Feed(2, first));
+                assert(s.Feed(0, last));
+            } else {
+                assert(s.Feed(2, first, last));
+            }
+            if (i) {
+                assert(!s.event.buttons && !s.event.clicks);
+                assert(s.event.xpos == previous.x / 4095.f);
+                assert(s.event.ypos == previous.y / 4095.f);
+                assert(s.touch.pending && s.Move());
+            }
+            assert(s.event.buttons == 1 && s.event.clicks == 1);
+            assert(s.event.xpos == next.x / 4095.f && s.event.ypos == next.y / 4095.f);
+            assert(s.touch.OtherSlot() == second);
+            previous = next;
+            previous.tip = 0;
+        }
+        assert(s.Feed(1, previous) && !s.event.buttons && !s.touch.pending);
+    }
+}
+
+int main()
+{
+    const Finger a{1, 17, 4095, 0}, b{1, 38, 0, 4095}, up{0, 17, 0, 0};
+    Screen parallel(2);
+    auto& t = parallel.touch;
+    assert(parallel.Feed(2, up, b) && t.pressed && t.OtherSlot());
+    assert(parallel.first->Extract() == B_OK && !parallel.first->Data());
+    assert(t.x == 0 && t.y == 1);
+    assert(parallel.Feed(2, b, a) && t.x == 0 && t.y == 1);
+    assert(parallel.Feed(2, a, b) && t.x == 0 && t.y == 1);
+    assert(parallel.Feed(2, a, {0,38,0,0}) && !t.pressed && t.y == 1);
+    assert(!t.pending && !parallel.Feed(1, a)); // second finger still down
+    assert(!parallel.Feed(1, up, b)); // ignore stale slot beyond count
+    assert(parallel.Feed(1, a) && t.pressed && t.x == 1);
+    assert(!parallel.Feed(1, {1,17,5000,0}) && t.pressed && t.x == 1);
+    assert(parallel.Feed(2, up, b) && !t.pressed && t.x == 1);
+    assert(t.pending && parallel.Move() && t.pressed && t.y == 1 && !t.pending);
+    assert(parallel.Feed(0, a, b) && !t.pressed);
+    assert(!parallel.Feed(0, a, b));
+    assert(!parallel.Feed(17, a, b) && !t.pressed);
+
+    Screen hybrid(1);
+    auto& h = hybrid.touch;
+    assert(!hybrid.Feed(2, up) && !h.pressed);
+    assert(hybrid.Feed(0, b) && h.pressed && h.y == 1);
+    assert(!hybrid.Feed(2, a) && h.pressed);
+    assert(hybrid.Feed(0, b) && h.pressed && h.y == 1);
+    assert(!hybrid.Feed(2, up, {}, 1));
+    assert(!hybrid.Feed(0, up, {}, 2) && h.pressed); // mismatched scan time
+    assert(!hybrid.Feed(2, a));
+    assert(hybrid.Feed(1, {0,38,0,0}) && !h.pressed); // restart interrupted frame
+
+    Screen flat(1, true);
+    assert(flat.Feed(1, b) && flat.touch.pressed && flat.touch.y == 1);
+    assert(flat.Feed(1, up) && !flat.touch.pressed && flat.touch.y == 1);
+    Sweep(1);
+    Sweep(2);
+    puts("1024 sequences of nine touches and releases OK");
+    puts("Haiku HID: parallel, hybrid, flat and successive contacts OK");
+}

@@ -25,6 +25,16 @@ class Interval(unittest.TestCase):
         self.assertIn('primary=0', rows[2])
         self.assertNotIn('max_us', ''.join(rows))
 
+    def test_touch_slots_are_a_descriptor_property(self):
+        def screen(value, slots):
+            return (self.sample(value).replace('312c', '2ad8')
+                    + f'ELAN-touch /dev/input/tablet/i2c/0 04f3:2ad8 slots={slots} other_slot={value}\n')
+
+        self.assertIn('slots=2 other_slot=3', differences(screen(1, 2), screen(4, 2))[2])
+        for slots in (0, 3, 17):
+            with self.assertRaises(ValueError):
+                differences(screen(1, 2), screen(4, slots))
+
     def test_older_reports(self):
         rows = differences(self.sample(4, False), self.sample(5, False))
         self.assertIn('delivered=1', rows[1])

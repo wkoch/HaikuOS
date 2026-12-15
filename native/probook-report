@@ -56,13 +56,14 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     path=' /dev/input/(mouse|tablet)/i2c/[0-9]{1,5} 04f3:(312c|2ad8) '
     counters="^ELAN${path}reads=[0-9]+ errors=[0-9]+ empty=[0-9]+ invalid=[0-9]+ packets=[0-9]+ dropped=[0-9]+ delivered=[0-9]+$"
     events="^ELAN-events${path}primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ slow20ms=[0-9]+ max_us=[0-9]+$"
+    touch="^ELAN-touch${path}slots=[0-9]+ other_slot=[0-9]+$"
     for i in {0..8}; do
         key="PROBOOK_ROUND_$i"
         [[ -n ${!key:-} ]] || break
         while IFS= read -r line; do
             if [[ $line =~ $panel ]]; then
                 echo "snapshot $i panel $line"
-            elif [[ $line =~ $counters || $line =~ $events ]]; then
+            elif [[ $line =~ $counters || $line =~ $events || $line =~ $touch ]]; then
                 echo "snapshot $i $line"
             fi
         done <<< "${!key}"

@@ -1,4 +1,5 @@
-"""Compile the prepared Haiku I2C transaction against the host register model."""
+"""Exercise the prepared Haiku I2C transaction and HID parser on the host."""
+import argparse
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,7 +7,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(kit):
+def check(kit, sanitize=False):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         source = (kit / 'pch/pch_i2c.cpp').read_text()
@@ -20,6 +21,20 @@ def check(kit):
                         '-I', kit / 'pch', ROOT / 'tests/pch_sim.cpp', '-o', tmp / 'pch'], check=True)
         subprocess.run([tmp / 'pch'], timeout=10, check=True)
 
+        header = (kit / 'sim/input.h').read_text()
+        end = header.index('} tablet_movement;') + len('} tablet_movement;')
+        (tmp / 'keyboard_mouse_driver.h').write_text(header[header.rindex('typedef struct {', 0, end):end])
+        hid = kit / 'hid_shared'
+        sources = [hid / f'HID{name}.cpp' for name in ('Parser', 'Collection', 'Report', 'ReportItem')]
+        flags = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                 '-fno-omit-frame-pointer'] if sanitize else []
+        subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID', '-include', 'SupportDefs.h',
+                        '-I', tmp, '-I', ROOT / 'tests/hid', '-I', kit / 'sim', '-I', hid, '-I', kit,
+                        ROOT / 'tests/hid_sim.cpp', *sources, '-o', tmp / 'hid'], check=True)
+        subprocess.run([tmp / 'hid'], timeout=10, check=True)
+
 
 if __name__ == '__main__':
-    check(ROOT / 'out/kit')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sanitize', action='store_true', help='Run HID tests under ASan and UBSan')
+    check(ROOT / 'out/kit', parser.parse_args().sanitize)

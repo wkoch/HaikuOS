@@ -97,7 +97,14 @@ def stage(lock, dest):
     roots = {DRIVERS + '/i2c_hid': 'i2c_hid', DRIVERS + '/hid_shared': 'hid_shared',
              PCH: 'pch', ACPICA: 'acpica'}
     paths = {'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h',
-             'headers/private/i2c/i2c.h': 'sim/i2c.h'}
+             'headers/private/input/keyboard_mouse_driver.h': 'sim/input.h',
+             'headers/private/i2c/i2c.h': 'sim/i2c.h',
+             'headers/private/drivers/lendian_bitfield.h': 'sim/lendian_bitfield.h',
+             'src/bin/hid_decode/UserlandHID.h': 'sim/UserlandHID.h'}
+    for name in ('Vector.h', 'kernel_cpp.h'):
+        paths['headers/private/kernel/util/' + name] = 'sim/util/' + name
+    for name in ('USB_hid_page_digitizers.h', 'USB_hid_page_generic_desktop.h'):
+        paths['headers/os/drivers/usb/' + name] = 'sim/' + name
     for directory, local in roots.items():
         for name in output(*git, 'ls-tree', '-r', '--name-only', rev, directory).splitlines():
             if name.endswith(('.cpp', '.h')):
