@@ -41,10 +41,10 @@ def check_status(text, bus, experimental):
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
             or 'gl pixel OK' not in lines
-            or (experimental and 'gpu aperture OK' not in lines)
+            or (experimental and not {'gpu aperture OK', 'gpu staging OK'} <= set(lines))
             or (experimental and bus == 'nvme' and not
                 {f'firefox {mode} {checks} OK' for mode in ('normal', 'eco')
-                 for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1')} <= set(lines))
+                 for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture')} <= set(lines))
             or (experimental and 'keyboard Ação' not in lines)
             or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
@@ -97,6 +97,22 @@ def panel_test(monitor, work, results, label):
 
 
 def boot(image, bus, cache, results):
+    label = f'{image.stem}-{bus}'
+    passed = results / f'{label}.txt'
+    failed = results / f'{label}-failed.txt'
+    if passed.exists():
+        passed.replace(results / f'{label}-previous.txt')
+    failed.unlink(missing_ok=True)
+    try:
+        _boot(image, bus, cache, results, failed)
+    except Exception as error:
+        with failed.open('a') as log:
+            print(f'{type(error).__name__}: {error}', file=log)
+        raise
+    failed.unlink(missing_ok=True)
+
+
+def _boot(image, bus, cache, results, failed):
     firmware, mcopy = media.tools(cache)
     experimental = image.stem.endswith('-i2c')
     label = f'{image.stem}-{bus}'
@@ -168,6 +184,8 @@ def boot(image, bus, cache, results):
         for name in ('status', 'report'):
             subprocess.run([mcopy, '-oi', exchange, f'::{name}.txt', work / f'{name}.txt'], check=True)
         status = (work / 'status.txt').read_text()
+        report = (work / 'report.txt').read_text()
+        failed.write_text(status + report)
         check_status(status, bus, experimental)
         if replay:
             if 'audio_replay sent' not in status.splitlines():
@@ -175,7 +193,7 @@ def boot(image, bus, cache, results):
             summary = synthetic_audio.check(work / 'result.raw')
             print(summary, flush=True)
             status += summary + '\n'
-        (results / f'{label}.txt').write_text(status + (work / 'report.txt').read_text())
+        (results / f'{label}.txt').write_text(status + report)
         print(f'{label} OK', flush=True)
 
 

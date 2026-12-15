@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.9.0
+# Vídeo e navegação no ProBook 0.10.0
 
 ## Firefox no Haiku
 
@@ -8,7 +8,7 @@ A imagem experimental inclui [Firefox nativo do HaikuPorts](https://github.com/h
 
 ## Quanto o perfil Eco economizou
 
-O teste executou a mesma página em perfis novos, numa VM Q35 com dois processadores virtuais, 4 GiB e KVM. A VM não tinha placa de rede. O [servidor de teste](../tools/webtest.py) escuta apenas no endereço de loopback dentro da VM. A [página](../tools/web.html) instancia WebAssembly, confere um pixel do Canvas, reproduz um vídeo VP8 local de um segundo e examina o quadro decodificado. Depois desenha texto em movimento por quatro segundos. Os três ensaios criaram também um contexto WebGL. O log do Firefox registrou um aviso de argumentos `B_ARGV_RECEIVED` na abertura pela linha de comando. As duas janelas carregaram a página e devolveram resultados mesmo com esse aviso.
+Na versão 0.9.0, o teste executou a mesma página em perfis novos, numa VM Q35 com dois processadores virtuais, 4 GiB e KVM. A VM não tinha placa de rede. O [servidor de teste](../tools/webtest.py) escuta apenas no endereço de loopback dentro da VM. A [página](../tools/web.html) instancia WebAssembly, confere um pixel do Canvas, reproduz um vídeo VP8 local de um segundo e examina o quadro decodificado. Depois desenha texto em movimento por quatro segundos. Os três ensaios criaram também um contexto WebGL. O log do Firefox registrou um aviso de argumentos `B_ARGV_RECEIVED` na abertura pela linha de comando. As duas janelas carregaram a página e devolveram resultados mesmo com esse aviso.
 
 | Ordem dos perfis | CPU da VM com Firefox | CPU da VM com Eco | Atualizações por segundo, normal / Eco |
 | --- | ---: | ---: | ---: |
@@ -32,6 +32,21 @@ Em dois ensaios, o Firefox informou 150 quadros e zero descartes para cada forma
 
 A validação exige que o vídeo termine, informe 150 quadros e devolva pixels com conteúdo. Os descartes ficam registrados no relatório da VM em `out/checks/probook-i2c-nvme.txt`. O teste não garante a reprodução de transmissões protegidas ou de vídeo a 60 fps.
 
+## Vídeo e WebGL no Firefox da versão 0.10.0
+
+O [teste local](../tools/web.html) envia o último quadro do vídeo VP8 de 160 × 90 pixels para uma textura WebGL. Compila os shaders, desenha dois triângulos e lê de volta os 14.400 pixels. Compara os canais RGB com a imagem que o Canvas 2D recebeu do mesmo vídeo. O limite é uma diferença absoluta média de 4 níveis por canal na escala de 0 a 255. Os dois perfis registraram **0,242** no QEMU. O teste avalia a transferência e o desenho do quadro, inclusive quando a implementação usa a CPU.
+
+Na rodada com esse teste, cada vídeo Full HD de cinco segundos completou 150 quadros e o Firefox informou zero descartes. A tabela registra uma medição da CPU da VM por perfil, sem incorporar os ensaios anteriores.
+
+| Atividade | Firefox | Firefox Eco |
+| --- | ---: | ---: |
+| Texto em movimento no Canvas | 21,7% | 11,8% |
+| H.264 | 20,1% | 16,0% |
+| VP9 | 20,8% | 16,0% |
+| AV1 | 21,1% | 16,8% |
+
+A página também consultou as interfaces `VideoDecoder`, `MediaSource` e `getUserMedia`. As três estavam disponíveis nos dois perfis. O Firefox criou uma oferta WebRTC com áudio e vídeo para recepção. A página não pediu acesso aos dispositivos, não iniciou uma conexão e não transmitiu dados. Esses resultados ainda deixam em aberto o uso da câmera, do microfone, das chamadas entre participantes e de serviços de streaming específicos.
+
 ## Caminho até a Radeon
 
 O inventário identifica a AMD Renoir `1002:1636`, subsistema HP `103c:8735`. O HP iniciou em 1920 × 1080 com `/dev/graphics/framebuffer`. A entrada do [radeon_hd](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/kernel/drivers/graphics/radeon_hd/driver.cpp#L506-L659) está dentro de um bloco desativado. Os [ganchos 2D](https://github.com/haiku/haiku/blob/r1beta6/src/add-ons/accelerants/radeon_hd/hooks.cpp#L76-L89) também estão comentados.
@@ -45,7 +60,21 @@ O [porte do Firefox 161](https://github.com/haikuports/haikuports/blob/e739e3070
 
 O comando `python3 tools/check_firmware.py` baixa em um diretório temporário os arquivos da [Renoir no linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/amdgpu). A rotina confere o SHA-256 e testa o [leitor de cabeçalhos](../native/RenoirFirmware.h) com as imagens originais, truncadas e alteradas. A estrutura segue a [definição da AMD](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h). Para os dois binários fixados no script, o CRC32 corresponde aos dados desde o byte 32 no SDMA e desde o byte 256 no VCN. A carga útil mede 17.152 bytes no SDMA e 406.976 bytes no VCN. Esses arquivos não entram na imagem nem são carregados na placa.
 
-O gerador de comandos e a fila só rodam nos testes. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, mapear a memória, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
+## Memória no kernel do Haiku
+
+A versão 0.10.0 executa uma preparação local ao carregar o [driver experimental](../native/Renoir.cpp). O Haiku reserva uma área temporária de 148 KiB com páginas fixadas na RAM. O [mapa de memória do kernel](https://github.com/haiku/haiku/blob/16b0cccfee3b22b47cbfbae125d6c5e2bfb3d100/src/system/kernel/vm/vm.cpp#L5360-L5457) descreve os trechos físicos das primeiras 35 páginas. Uma página guarda a tabela e outras 34 representam a fila, a confirmação e dois blocos de 64 KiB. As duas últimas páginas da área são de uso exclusivo do gerador de comandos.
+
+A [tabela de endereços GART](../native/RenoirGart.h) usa entradas de 64 bits e páginas de 4 KiB. O formato segue os [campos da AMD](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_vm.h#L57-L101), a [máscara de endereço](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_gmc.c#L155-L170) e o [tipo de memória UC em GFX9](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c#L1772-L1778). A tabela de teste deixa o bit de execução desligado e só permite escrita no destino e na confirmação. Entre os blocos há entradas inválidas. A rotina rejeita sobreposição, endereços desalinhados e intervalos fora de 48 bits.
+
+O [teste do kernel](../native/RenoirStage.h) monta o comando SDMA para uma superfície de 128 × 128 pixels, confere as traduções das páginas e libera a área. Em uma rodada no QEMU, o mapa da área de teste tinha 35 trechos no boot USB e 34 no NVMe. A quantidade pode variar. O relatório expõe apenas contagens e tamanhos.
+
+```text
+gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0
+```
+
+Em Linux, um [consumidor simulado](../tests/gart.cpp) lê os mesmos pacotes, faz a cópia página a página, compara todos os bytes e devolve a confirmação em 35 configurações de memória. Esse consumidor só existe nos testes do host.
+
+**Limite atual.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
 
 ## Atualização
 

@@ -6,11 +6,37 @@
 #include <boot_item.h>
 #include <frame_buffer_console.h>
 #include <string.h>
-#include "Renoir.h"
+#include <new>
+#include "RenoirStage.h"
 
 using namespace ProBookGPU;
 int32 api_version = B_CUR_DRIVER_API_VERSION;
 static Snapshot sInfo;
+static MemoryCheck sMemory;
+
+// Once per driver load, never on an untrusted ioctl size or address.
+// No DMA mapping is assumed. Nothing is submitted to the device.
+static void CheckMemory()
+{
+    static_assert(B_PAGE_SIZE == Stage::kPage, "requires 4 KiB pages");
+    constexpr size_t bytes = (sizeof(Stage)+B_PAGE_SIZE-1) & ~(size_t(B_PAGE_SIZE)-1);
+    void* data = nullptr;
+    sMemory = {};
+    area_id area = create_area("probook gpu staging", &data, B_ANY_KERNEL_ADDRESS,
+        bytes, B_FULL_LOCK, B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA);
+    if (area < B_OK)
+        return;
+    Stage* stage = new(data) Stage{};
+    physical_entry ranges[Stage::kBacking];
+    uint32 count = Stage::kBacking;
+    if (get_memory_map_etc(B_CURRENT_TEAM, data, Stage::kBacking*Stage::kPage,
+            ranges, &count) == B_OK && count <= Stage::kBacking)
+        stage->Prepare(ranges, count, sMemory);
+    stage->~Stage();
+    memset(data, 0, bytes);
+    delete_area(area);
+}
+
 static const char* sDevices[] = { kNode, nullptr };
 
 static status_t Probe(Snapshot* out)
@@ -49,6 +75,8 @@ static status_t Close(void*) { return B_OK; }
 
 static status_t Control(void*, uint32 op, void* dest, size_t size)
 {
+    if (op == kMemoryCheck && size == sizeof(sMemory) && IS_USER_ADDRESS(dest))
+        return user_memcpy(dest, &sMemory, size);
     if (op != kSnapshot || size != sizeof(sInfo) || !IS_USER_ADDRESS(dest))
         return B_BAD_VALUE;
     return user_memcpy(dest, &sInfo, size);
@@ -59,7 +87,13 @@ static status_t Write(void*, off_t, const void*, size_t* n) { *n = 0; return B_N
 static device_hooks sHooks = {Open, Close, Close, Control, Read, Write};
 
 extern "C" status_t init_hardware() { return Probe(nullptr); }
-extern "C" status_t init_driver() { return Probe(&sInfo); }
+extern "C" status_t init_driver()
+{
+    status_t status = Probe(&sInfo);
+    if (status == B_OK)
+        CheckMemory();
+    return status;
+}
 extern "C" void uninit_driver() {}
 extern "C" const char** publish_devices() { return sDevices; }
 extern "C" device_hooks* find_device(const char* name)

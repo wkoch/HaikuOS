@@ -1,12 +1,19 @@
 import unittest
 
-from tools.webtest import load_percent, check_video
+from tools.webtest import load_percent, check_video, check_texture
 
 
 class GuestMeter(unittest.TestCase):
     def test_average_across_virtual_cores(self):
         self.assertEqual(load_percent((1, 44, 2), (101, 94, 2)), 25)
         self.assertEqual(load_percent((1, 44, 4), (101, 444, 4)), 100)
+
+    def test_texture_error(self):
+        for value in (0, 0.5, 4):
+            check_texture(value)
+        for value in (None, True, -1, 4.1, '0', float('nan')):
+            with self.assertRaises(RuntimeError):
+                check_texture(value)
 
     def test_video_results(self):
         results = {name: dict(status='played', total=150, dropped=1, ms=5000)

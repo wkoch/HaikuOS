@@ -1,5 +1,5 @@
 import unittest
-from tools.compare import compare, compare_variants, input_status
+from tools.compare import compare, compare_variants, input_status, gpu_status
 
 
 class Comparison(unittest.TestCase):
@@ -10,6 +10,20 @@ class Comparison(unittest.TestCase):
         self.assertIn('PCI 8086:2723  ID presente', rows)
         self.assertIn('USB 1234:abCD  ID ausente no relatório', rows)
         self.assertIn('ACPI PNP0C50  presente', rows)
+
+    def test_gpu_preparation(self):
+        record = 'gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0'
+        report = ('gpu_pci 1002:1636 revision=198 mem=1 master=1\n'
+                  'gpu_boot width=1920 height=1080 stride=7680 in_bar0=1\n'
+                  'gpu_renderer llvmpipe (LLVM)\ngpu_gl_pixel ok\n' + record)
+        rows = list(gpu_status(report))
+        self.assertEqual(len(rows), 5)
+        self.assertIn('OpenGL por software', rows)
+        self.assertIn('sem envio à GPU', rows[-1])
+        for invalid in (record + ' extra', record.replace('35', '36'),
+                        record.replace('submitted=0', 'submitted=1')):
+            self.assertEqual(list(gpu_status(invalid)), [])
+        self.assertEqual(list(gpu_status('gpu_gl_pixel ok')), ['Leitura de pixel OpenGL confirmada'])
 
     def test_incomplete(self):
         with self.assertRaises(ValueError):

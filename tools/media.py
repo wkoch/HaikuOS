@@ -100,7 +100,9 @@ def desktop_state(pixels):
 def launch(monitor, script, work, out, label):
     # FirstBootPrompt sometimes ignores Enter while input_server starts.
     # Retry only while the full prompt is still visible.
-    for _ in range(30):
+    # USB boot can stay on the logo longer while another VM decodes video.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
         pixels = capture(monitor, work, out / f'{label}-boot.ppm')
         state = desktop_state(pixels)
         if state == 'desktop':

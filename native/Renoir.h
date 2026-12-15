@@ -6,6 +6,10 @@
 namespace ProBookGPU {
 
 constexpr uint32_t kSnapshot = 0x50424731;
+constexpr uint32_t kMemoryCheck = 0x50424732;
+struct MemoryCheck {
+    uint32_t mappedPages, physicalRuns, commandBytes, copyBytes;
+};
 constexpr const char* kNode = "misc/probook_gpu";
 
 // No physical addresses or mapping handles cross the driver boundary.

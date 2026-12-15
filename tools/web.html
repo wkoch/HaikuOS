@@ -57,6 +57,69 @@ async function playback(codec, file) {
         label.textContent = 'Haiku · Firefox';
     }
 }
+// Upload a decoded frame, draw it through a shader and compare RGB against
+// the Canvas copy. Texture row zero and readPixels row zero both come first.
+function testTexture(gl, reference) {
+    if (!gl) throw Error('webgl context');
+    const w = video.videoWidth, h = video.videoHeight;
+    gl.canvas.width = w;
+    gl.canvas.height = h;
+    gl.viewport(0,0,w,h);
+    const program = gl.createProgram();
+    function shader(type, source) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error('shader');
+        gl.attachShader(program, s);
+        gl.deleteShader(s);
+    }
+    shader(gl.VERTEX_SHADER, 'attribute vec2 pos; varying vec2 uv; void main(){uv=(pos+1.)*.5; gl_Position=vec4(pos,0.,1.);}');
+    shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec2 uv; uniform sampler2D tex; void main(){gl_FragColor=texture2D(tex,uv);}');
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('shader link');
+    gl.useProgram(program);
+    const pos = gl.getAttribLocation(program, 'pos');
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, key, gl.CLAMP_TO_EDGE);
+    for (const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])
+        gl.texParameteri(gl.TEXTURE_2D, key, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const data = new Uint8Array(w*h*4);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    if (gl.getError() !== gl.NO_ERROR || reference.length !== data.length) throw Error('webgl texture');
+    let diff = 0;
+    for (let i=0; i<data.length; ++i)
+        if (i%4 !== 3) diff += Math.abs(data[i] - reference[i]);
+    return Number((diff/(w*h*3)).toFixed(3));
+}
+
+async function capabilities() {
+    const info = {rtc:'unavailable', webcodecs:typeof VideoDecoder === 'function',
+        mse:typeof MediaSource === 'function', getUserMedia:!!navigator.mediaDevices?.getUserMedia};
+    if (typeof RTCPeerConnection === 'function') {
+        let peer;
+        try {
+            peer = new RTCPeerConnection({iceServers:[]});
+            peer.addTransceiver('audio', {direction:'recvonly'});
+            peer.addTransceiver('video', {direction:'recvonly'});
+            const offer = await peer.createOffer();
+            info.rtc = /^m=audio /m.test(offer.sdp) && /^m=video /m.test(offer.sdp) ? 'offer' : 'partial';
+        } catch (_) {
+            info.rtc = 'failed';
+        } finally {
+            if (peer) peer.close();
+        }
+    }
+    return info;
+}
+
 async function test() {
     const module = await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
     if (!module.instance) throw Error('wasm');
@@ -79,8 +142,12 @@ async function test() {
     });
     if (video.currentTime < .7 || video.videoWidth !== 160) throw Error('video');
     ctx.drawImage(video, 0, 0);
-    if (!ctx.getImageData(0,0,160,90).data.some((v,i) => i%4 === 0 && v > 80))
+    const rgba = ctx.getImageData(0,0,160,90).data;
+    if (!rgba.some((v,i) => i%4 === 0 && v > 80))
         throw Error('pixels');
+    const texture = testTexture(gl, rgba);
+    const features = await Promise.race([capabilities(),
+        new Promise(resolve => setTimeout(() => resolve({rtc:'timeout'}), 5000))]);
     await playback('h264','h264.mp4');
     await playback('vp9','vp9.webm');
     await playback('av1','av1.webm');
@@ -100,7 +167,7 @@ async function test() {
         }
         count++;
         if (elapsed < 4000) requestAnimationFrame(draw);
-        else report({ok:true, webgl, frames:count, ms:Math.round(elapsed)});
+        else report({ok:true, webgl, texture, features, frames:count, ms:Math.round(elapsed)});
     }
     requestAnimationFrame(draw);
 }

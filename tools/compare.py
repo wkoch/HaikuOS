@@ -16,6 +16,30 @@ def elan_status(linux, report):
         yield f'{hid}  ACPI {acpi}, registro do módulo experimental {marker}'
 
 
+def gpu_status(report):
+    """Describe verified steps only, without printing addresses or arbitrary strings."""
+    for line in report.splitlines():
+        if line.startswith('gpu_pci 1002:1636 '):
+            yield 'Radeon Renoir identificada pela sonda PCI'
+        if line == 'gpu_pci unavailable':
+            yield 'Sonda PCI de vídeo indisponível'
+        boot = re.fullmatch(r'gpu_boot width=(\d{1,5}) height=(\d{1,5}) stride=\d{1,8} in_bar0=([01])', line)
+        if boot:
+            state = 'dentro de BAR0' if boot[3] == '1' else 'sem confirmação em BAR0'
+            yield f'Vídeo no boot  {boot[1]} × {boot[2]}, framebuffer {state}'
+        memory = re.fullmatch(r'gpu_staging pages=34 runs=([1-9]|[12]\d|3[0-5]) '
+                              r'commands=1024 copy=65536 submitted=0', line)
+        if memory:
+            yield (f'Preparação SDMA  34 páginas, {memory[1]} trechos físicos na área de teste, '
+                   'cópia de 64 KiB preparada sem envio à GPU')
+        if line == 'gpu_staging unavailable':
+            yield 'Preparação de memória da GPU indisponível'
+        if re.match(r'gpu_renderer (?:llvmpipe|softpipe|swrast)\b', line, re.I):
+            yield 'OpenGL por software'
+        if line == 'gpu_gl_pixel ok':
+            yield 'Leitura de pixel OpenGL confirmada'
+
+
 def input_status(report):
     """Describe observable counters without equating reads with physical input."""
     for line in report.splitlines():
@@ -113,6 +137,7 @@ def compare(linux, haiku):
             yield f'ACPI {key}  ' + ('presente' if found else 'ausente no relatório')
     yield from elan_status(linux, haiku)
     yield from input_status(haiku)
+    yield from gpu_status(haiku)
     if 'PNP0C50' in linux and not re.search(r'^/dev/input/.*i2c', haiku, re.M | re.I):
         yield 'Verifique a enumeração I²C antes de testar o driver de entrada.'
     yield 'IDs iguais não comprovam funcionamento. O listdev também pode incluir USB.'
@@ -133,6 +158,7 @@ if __name__ == '__main__':
             lines.extend(compare_variants(base, experiment))
             lines.extend(elan_status(linux, experiment))
             lines.extend(input_status(experiment))
+            lines.extend(gpu_status(experiment))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(*lines, sep='\n')

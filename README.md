@@ -4,17 +4,17 @@ Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/sho
 
 **Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A [versão 0.7.0](docs/hardware.md#alterações-da-versão-070) ajusta as filas do controlador I²C e permite gravar e ouvir um trecho no painel. A [versão 0.8.0](docs/hardware.md#alterações-da-versão-080) acompanha o dedo quando a ordem dos contatos muda. As duas mudanças ainda aguardam confirmação no HP. Mantenha o Linux até validar o hardware e a restauração do backup.
 
-## Navegação na versão 0.9.0
+## Navegação na versão 0.10.0
 
 Na imagem experimental, abra **Firefox** no menu de aplicativos para usar o navegador normal. **Firefox Eco** usa um perfil separado, com animações limitadas a cerca de 30 atualizações por segundo. Ele consumiu menos CPU no [teste de rolagem em QEMU](docs/graficos.md). A rolagem fica menos fluida. Os favoritos, contas e extensões de um perfil não aparecem automaticamente no outro.
 
-O driver de vídeo experimental faz a identificação da Radeon em modo de leitura. O envio de comandos à GPU e a decodificação de vídeo por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
+O driver de vídeo experimental identifica a Radeon em modo de leitura. A versão 0.10.0 acrescenta a [preparação da memória e de uma cópia de teste](docs/graficos.md#memória-no-kernel-do-haiku) no kernel do Haiku. O envio de comandos à GPU e a decodificação de vídeo por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.9.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.10.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
@@ -27,7 +27,7 @@ Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haik
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
 
-A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-090) separa os testes automáticos dos que dependem do equipamento físico. **Gravar e ouvir (4 s)** reproduz a captura sem criar arquivo. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
+A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-0100) separa os testes automáticos dos que dependem do equipamento físico. **Gravar e ouvir (4 s)** reproduz a captura sem criar arquivo. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 

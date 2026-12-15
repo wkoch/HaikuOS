@@ -17,6 +17,12 @@ FILES = {'/': ('text/html; charset=utf-8', 'web.html'), '/probe.webm': ('video/w
          '/h264.mp4': ('video/mp4', 'h264.mp4')}
 
 
+def check_texture(value):
+    # Preserve tolerance for different YUV conversions in Canvas and GL.
+    if type(value) not in (float, int) or not 0 <= value <= 4:
+        raise RuntimeError(f'WebGL video texture mismatch: {value}')
+
+
 def check_video(samples):
     if set(samples) != {'h264', 'vp9', 'av1'}:
         raise RuntimeError('Missing video tests')
@@ -105,6 +111,8 @@ def run(mode):
                     raise RuntimeError('Browser test incomplete')
                 if not result['webgl']:
                     raise RuntimeError('WebGL pixel readback failed')
+                check_texture(result.get('texture'))
+                print(f'firefox {mode} texture OK', flush=True)
                 check_video(server.video)
                 print(f'firefox {mode} webgl h264 vp9 av1 OK', flush=True)
                 load = load_percent(server.started, server.end)

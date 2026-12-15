@@ -42,6 +42,12 @@ int main(int argc, char** argv)
                (unsigned long long)(s.bar2Bytes / 1024), (unsigned long long)(s.bar5Bytes / 1024));
         printf("gpu_boot width=%u height=%u stride=%u in_bar0=%u\n",
                s.width, s.height, s.stride, s.bootInBar0);
+        ProBookGPU::MemoryCheck m{};
+        if (ioctl(fd, ProBookGPU::kMemoryCheck, &m, sizeof(m)) == 0 && m.mappedPages)
+            printf("gpu_staging pages=%u runs=%u commands=%u copy=%u submitted=0\n",
+                m.mappedPages, m.physicalRuns, m.commandBytes, m.copyBytes);
+        else
+            puts("gpu_staging unavailable");
     } else
         puts("gpu_pci unavailable");
     if (fd >= 0)

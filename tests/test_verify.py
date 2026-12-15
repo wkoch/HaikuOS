@@ -2,11 +2,28 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import verify
 
 
 class BootResults(unittest.TestCase):
+    def test_failed_boot_does_not_look_like_previous_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            passed = out / 'probook-usb.txt'
+            failed = out / 'probook-usb-failed.txt'
+            passed.write_text('old result')
+            with patch.object(verify, '_boot', side_effect=RuntimeError('no desktop')):
+                with self.assertRaises(RuntimeError):
+                    verify.boot(Path('probook.img'), 'usb', out, out)
+            self.assertFalse(passed.exists())
+            self.assertEqual((out / 'probook-usb-previous.txt').read_text(), 'old result')
+            self.assertIn('no desktop', failed.read_text())
+            with patch.object(verify, '_boot', return_value=None):
+                verify.boot(Path('probook.img'), 'usb', out, out)
+            self.assertFalse(failed.exists())
+
     def test_boot_path_and_variant(self):
         text = 'boot /dev/disk/usb/0/0/0\nvariant base\ngl pixel OK\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         verify.check_status(text, 'usb', False)
@@ -18,10 +35,11 @@ class BootResults(unittest.TestCase):
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         text = ('firefox normal webgl h264 vp9 av1 OK\nfirefox eco webgl h264 vp9 av1 OK\n'
-                'gl pixel OK\ngpu aperture OK\nfirefox normal wasm canvas vp8 OK\n'
+                'firefox normal texture OK\nfirefox eco texture OK\n'
+                'gl pixel OK\ngpu aperture OK\ngpu staging OK\nfirefox normal wasm canvas vp8 OK\n'
                 'firefox eco wasm canvas vp8 OK\n' + text)
         verify.check_status(text, 'nvme', True)
-        for key in ('gpu aperture OK', 'gl pixel OK', 'firefox normal', 'firefox eco'):
+        for key in ('gpu aperture OK', 'gpu staging OK', 'texture OK', 'gl pixel OK', 'firefox normal', 'firefox eco'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
         usb = text.replace('/nvme/', '/usb/')
