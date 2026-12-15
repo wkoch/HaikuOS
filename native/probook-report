@@ -39,6 +39,13 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         signal|low|flat|no_buffers|no_free_output|unknown_format|default_error|query_error|roster_error|init_error|connect_error|start_error|failed)
             echo "audio_test $PROBOOK_MIC_RESULT" ;;
     esac
+    meter='^buffers=[0-9]{1,10} span_ppm=[0-9]{1,7}$'
+    if [[ ${PROBOOK_METER:-} =~ $meter ]]; then
+        echo "audio_meter $PROBOOK_METER"
+    fi
+    case ${PROBOOK_REPLAY_RESULT:-} in
+        sent|failed|skipped) echo "audio_replay $PROBOOK_REPLAY_RESULT" ;;
+    esac
     case ${PROBOOK_TONE_RESULT:-} in
         sent|failed) echo "audio_output $PROBOOK_TONE_RESULT" ;;
     esac

@@ -10,9 +10,9 @@ import tempfile
 import time
 
 if __package__:
-    from . import media
+    from . import media, synthetic_audio
 else:
-    import media
+    import media, synthetic_audio
 
 
 def check_artifacts(directory, lock):
@@ -84,6 +84,10 @@ def panel_test(monitor, work, results, label):
         press(0, -101)
         save()
         press(-264, 56)
+        # The separate USB VM has a silent virtual HDA. A recording of
+        # silence should be counted as flat and never queued for playback.
+        press(240, 166)
+        time.sleep(6)
         save()
 
 
@@ -116,7 +120,9 @@ def boot(image, bus, cache, results):
             # Silent virtual HDA with no access to the host audio system.
             cmd.extend(['-audiodev', 'none,id=silent', '-device', 'ich9-intel-hda',
                         '-device', 'hda-duplex,audiodev=silent'])
-        with subprocess.Popen(cmd, cwd=work) as vm:
+        replay = experimental and bus == 'nvme'
+        env = synthetic_audio.configure(work, cmd) if replay else None
+        with subprocess.Popen(cmd, cwd=work, env=env) as vm:
             try:
                 time.sleep(int(os.getenv('BOOT_WAIT', '16' if kvm else '100')))
                 with socket.socket(socket.AF_UNIX) as monitor:
@@ -150,6 +156,12 @@ def boot(image, bus, cache, results):
             subprocess.run([mcopy, '-oi', exchange, f'::{name}.txt', work / f'{name}.txt'], check=True)
         status = (work / 'status.txt').read_text()
         check_status(status, bus, experimental)
+        if replay:
+            if 'audio_replay sent' not in status.splitlines():
+                raise RuntimeError('O Haiku não confirmou o envio do trecho gravado.')
+            summary = synthetic_audio.check(work / 'result.raw')
+            print(summary, flush=True)
+            status += summary + '\n'
         (results / f'{label}.txt').write_text(status + (work / 'report.txt').read_text())
         print(f'{label} OK', flush=True)
 

@@ -1,0 +1,30 @@
+// Direct reads on AMDI0010. Each read command reserves a receive slot
+// until its byte is consumed, even after it has left the transmit FIFO.
+static status_t
+ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
+{
+    const addr_t regs = bus->registers;
+    size_t sent = 0, consumed = 0;
+    while (consumed < length) {
+        const uint32 queued = read32(regs + PCH_IC_TXFLR);
+        if (queued > bus->tx_fifo_depth)
+            return B_ERROR;
+        uint32 space = bus->tx_fifo_depth - queued;
+        while (sent < length && space && sent - consumed < bus->rx_fifo_depth) {
+            uint32 command = PCH_IC_DATA_CMD_READ;
+            if (++sent == length)
+                command |= PCH_IC_DATA_CMD_STOP;
+            write32(regs + PCH_IC_DATA_CMD, command);
+            --space;
+        }
+        if (sent == consumed)
+            return B_BUSY;
+
+        const uint32 ready = ProBookWaitForRx(bus);
+        if (ready == 0 || ready > sent - consumed)
+            return B_ERROR;
+        for (uint32 i = 0; i < ready; ++i)
+            data[consumed++] = (uint8)read32(regs + PCH_IC_DATA_CMD);
+    }
+    return B_OK;
+}

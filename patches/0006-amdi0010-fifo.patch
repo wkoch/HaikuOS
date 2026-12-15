@@ -1,0 +1,29 @@
+--- a/pch/pch_i2c.cpp
++++ b/pch/pch_i2c.cpp
+@@ -15,8 +15,9 @@
+ 
+ 
+ #include "pch_i2c.h"
+ #include "ProBookRx.h"
++#include "ProBookRead.h"
+ 
+ 
+ device_manager_info* gDeviceManager;
+ i2c_for_controller_interface* gI2c;
+@@ -139,8 +140,16 @@
+ 
+ 	enable_device(bus, true);
+ 
+ 	read32(bus->registers + PCH_IC_CLR_INTR);
++	if (bus->probookRx && op == I2C_OP_READ_STOP && cmdLength == 0
++		&& dataLength > 0) {
++		// Keep TX_EMPTY masked. Only a receive interrupt is useful here.
++		status_t result = ProBookRead(bus, (uint8*)dataBuffer, dataLength);
++		atomic_set(&bus->busy, 0);
++		return result;
++	}
++
+ 	write32(bus->registers + PCH_IC_INTR_MASK, PCH_IC_INTR_STAT_TX_EMPTY);
+ 
+ 	// wait for write
+ 	// wait_lock

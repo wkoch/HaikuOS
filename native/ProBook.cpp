@@ -17,29 +17,38 @@
 #include <cstdio>
 #include <cstdlib>
 
-enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kTone, kAudioDone };
+enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kTone, kListen, kAudioDone };
 
 struct AudioJob {
     BMessenger target;
-    bool tone;
+    bool tone, listen;
 };
 
 static int32 TestAudio(void* cookie)
 {
     auto* job = static_cast<AudioJob*>(cookie);
-    char line[160], result[48] = "failed";
+    char line[160], result[48] = "failed", replay[48] = "skipped";
+    char meter[80] = {};
     const char* cmd = job->tone ? "/boot/system/bin/probook-audio --tone"
+        : job->listen ? "/boot/system/bin/probook-audio --listen"
         : "/boot/system/bin/probook-audio --test";
     const char* pattern = job->tone ? "audio_output %47[a-z_]" : "audio_input %47[a-z_]";
     if (FILE* stream = popen(cmd, "r")) {
-        while (fgets(line, sizeof(line), stream))
-            if (sscanf(line, pattern, result) == 1)
-                break;
+        while (fgets(line, sizeof(line), stream)) {
+            unsigned count, span;
+            if (sscanf(line, "audio_meter buffers=%u span_ppm=%u", &count, &span) == 2)
+                snprintf(meter, sizeof(meter), "buffers=%u span_ppm=%u", count, span);
+            else if (sscanf(line, pattern, result) != 1 && job->listen)
+                sscanf(line, "audio_replay %47[a-z_]", replay);
+        }
         pclose(stream);
     }
     BMessage done(kAudioDone);
     done.AddBool("tone", job->tone);
     done.AddString("result", result);
+    done.AddString("meter", meter);
+    if (job->listen)
+        done.AddString("replay", replay);
     job->target.SendMessage(&done);
     delete job;
     return 0;
@@ -205,7 +214,10 @@ public:
                 .Add(mic)
                 .Add(record)
             .End()
-            .Add(sample)
+            .AddGroup(B_HORIZONTAL, 8)
+                .Add(sample)
+                .Add(listen)
+            .End()
             .Add(status)
             .Add(save);
         targets->Capture();
@@ -226,12 +238,14 @@ public:
                 } else
                     status->SetText("Selecione Brazilian (ABNT2) em Keymap.");
                 break;
+            case kListen:
             case kTone:
             case kMic: {
                 if (!mic->IsEnabled())
                     break;
                 bool output = message->what == kTone;
-                auto* job = new(std::nothrow) AudioJob{BMessenger(this), output};
+                bool replay = message->what == kListen;
+                auto* job = new(std::nothrow) AudioJob{BMessenger(this), output, replay};
                 thread_id worker = job ? spawn_thread(TestAudio, "probook-audio",
                     B_NORMAL_PRIORITY, job) : B_NO_MEMORY;
                 if (worker < 0 || resume_thread(worker) != B_OK) {
@@ -239,11 +253,13 @@ public:
                     status->SetText("Não foi possível iniciar o teste.");
                     break;
                 }
+                listen->SetEnabled(false);
                 mic->SetEnabled(false);
                 tone->SetEnabled(false);
                 record->SetEnabled(false);
                 save->SetEnabled(false);
                 status->SetText(output ? "Ouça dois tons curtos."
+                    : replay ? "Fale por 4 s. O som será reproduzido em seguida."
                     : "Fale por 4 segundos. O áudio não será salvo.");
                 break;
             }
@@ -260,8 +276,24 @@ public:
                         : "Falha na saída. Verifique as preferências de Mídia.");
                 } else {
                     setenv("PROBOOK_MIC_RESULT", result, 1);
-                    status->SetText(MicSummary(result));
+                    const char* meter;
+                    unsetenv("PROBOOK_METER");
+                    if (message->FindString("meter", &meter) == B_OK && *meter)
+                        setenv("PROBOOK_METER", meter, 1);
+                    const char* replay;
+                    unsetenv("PROBOOK_REPLAY_RESULT");
+                    if (message->FindString("replay", &replay) == B_OK) {
+                        setenv("PROBOOK_REPLAY_RESULT", replay, 1);
+                        if (!strcmp(replay, "sent"))
+                            status->SetText("Trecho enviado à saída. Nenhum arquivo foi salvo.");
+                        else if (!strcmp(replay, "failed"))
+                            status->SetText("Há sinal, mas a reprodução não foi concluída.");
+                        else
+                            status->SetText(MicSummary(result));
+                    } else
+                        status->SetText(MicSummary(result));
                 }
+                listen->SetEnabled(true);
                 mic->SetEnabled(true);
                 tone->SetEnabled(true);
                 record->SetEnabled(true);
@@ -309,6 +341,7 @@ private:
     BButton* save = new BButton("Salvar relatório na Área de Trabalho", new BMessage(kReport));
     BButton* record = new BButton("Abrir gravador", new BMessage(kRecord));
     BButton* tone = new BButton("Testar saída", new BMessage(kTone));
+    BButton* listen = new BButton("Gravar e ouvir (4 s)", new BMessage(kListen));
     BButton* mic = new BButton("Testar microfone (4 s)", new BMessage(kMic));
     BTextControl* sample = new BTextControl("Teste de teclado", "Digite  ação  café  ?  /", "", nullptr);
     Targets* targets = new Targets();

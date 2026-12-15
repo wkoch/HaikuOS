@@ -28,6 +28,7 @@ jobs:
           python3 -m unittest discover -s tests -v
           for f in native/*.sh native/probook-report native/probook-abnt2 tools/*.sh; do bash -n "$f"; done
           python3 tools/probook.py prepare
+          python3 tools/check_controller.py
       - name: Testar atualização contra a versão publicada
         id: candidate
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -49,7 +50,7 @@ jobs:
           KVM_CPU: 'Nehalem,hypervisor=off'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf mtools dosfstools acl
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui ovmf mtools dosfstools acl
           test -c /dev/kvm || { echo "::error::Runner sem KVM"; exit 1; }
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           python3 tools/probook.py images

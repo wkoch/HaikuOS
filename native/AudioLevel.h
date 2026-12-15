@@ -5,9 +5,9 @@
 #include <string.h>
 
 // Maximum within-channel excursion in one buffer. Never retain samples.
-// The result is expressed in thousandths of full-scale amplitude.
+// The result is expressed in units of full-scale amplitude, default 1/1000.
 template<class T>
-int MeterRange(const void* data, size_t bytes, unsigned channels, double scale)
+int MeterRange(const void* data, size_t bytes, unsigned channels, double scale, int units = 1000)
 {
     if (!channels || channels > 64 || bytes / sizeof(T) < channels)
         return 0;
@@ -25,6 +25,6 @@ int MeterRange(const void* data, size_t bytes, unsigned channels, double scale)
         }
         if (high - low > range) range = high - low;
     }
-    return int(range * 1000);
+    return int(range * units);
 }
 #endif

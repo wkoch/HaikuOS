@@ -84,6 +84,7 @@ class Report(unittest.TestCase):
                        PROBOOK_ROUND_0=('hits=0 primary=0 secondary=0 up=0\n'
                                         'ELAN-events /dev/input/mouse/i2c/0 04f3:312c primary=0 '
                                         'secondary=0 up=0 slow20ms=0 max_us=1000\nPRIVATE'),
+                       PROBOOK_REPLAY_RESULT='skipped', PROBOOK_METER='buffers=91 span_ppm=0',
                        PROBOOK_TONE_RESULT='sent', PATH=tmp + ':' + os.environ['PATH'])
             subprocess.run(['bash', pb.ROOT / 'native/probook-report'], env=env,
                            stdout=subprocess.PIPE, check=True)
@@ -94,11 +95,14 @@ class Report(unittest.TestCase):
             self.assertIn('audio_test no_buffers', report)
             self.assertIn('panel hits=6 primary=6 secondary=1 up=7', report)
             self.assertIn('audio_output sent', report)
+            self.assertIn('audio_replay skipped', report)
+            self.assertIn('audio_meter buffers=91 span_ppm=0', report)
             self.assertIn('snapshot 0 panel hits=0 primary=0 secondary=0 up=0', report)
             self.assertIn('snapshot 0 ELAN-events /dev/input/mouse/i2c/0', report)
             self.assertIn('probook/i2c AMDI0010-rx', report)
             self.assertNotIn('PRIVATE', report)
             env.update(PROBOOK_PANEL='hits=1 primary=1 secondary=0 up=1\nPRIVATE',
+                       PROBOOK_REPLAY_RESULT='sent PRIVATE', PROBOOK_METER='buffers=1 span_ppm=0 PRIVATE',
                        PROBOOK_TONE_RESULT='sent PRIVATE')
             path = subprocess.check_output(['bash', pb.ROOT / 'native/probook-report'],
                                            env=env, text=True).strip()

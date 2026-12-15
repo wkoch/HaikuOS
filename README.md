@@ -2,13 +2,13 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C e um teclado virtual PT-BR.
 
-**Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A versão 0.6.0 ajusta o controlador I²C e reúne os testes em um relatório. Mantenha o Linux até validar o hardware e a restauração do backup.
+**Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A [versão 0.7.0](docs/hardware.md#alterações-da-versão-070) ajusta as filas do controlador I²C e permite gravar e ouvir um trecho no painel. Mantenha o Linux até validar o hardware e a restauração do backup.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.6.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.7.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
@@ -21,7 +21,7 @@ Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haik
 
 ![Painel ProBook no Haiku em QEMU. A resolução e o estado do brilho são da máquina virtual.](docs/painel.png)
 
-A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-060) separa os testes automáticos dos que dependem do equipamento físico. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
+A partir da versão 0.6.0, **Reiniciar teste** guarda a rodada anterior na memória do painel. Basta salvar um relatório no final da sessão. O [roteiro de validação](docs/validacao.md#validação-da-versão-070) separa os testes automáticos dos que dependem do equipamento físico. **Gravar e ouvir (4 s)** reproduz a captura sem criar arquivo. O botão **Testar saída** toca dois tons e **Testar microfone (4 s)** mede a entrada padrão sem salvar áudio.
 
 O painel oferece nove alvos de toque, ajuste de brilho quando o driver expõe essa função e o comando `probook-report`. O relatório local filtra IDs e caminhos de dispositivos. Não envia dados. Há também inventários para [Windows](tools/inventory.ps1) e [Linux](tools/inventory.sh).
 
@@ -35,7 +35,7 @@ O teclado é um pacote separado. Para usá-lo no Haiku instalado sem o driver ex
 
 ## Gerar as imagens no Linux
 
-Use Python 3.11 ou superior, Git e curl. Para montar as imagens, use QEMU x86_64, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 4 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl qemu-system-x86 ovmf mtools dosfstools`.
+Use Python 3.11 ou superior, Git e curl. Para montar e verificar as imagens, use G++ com C++17, QEMU x86_64 com suporte ALSA, OVMF, mtools e dosfstools. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 4 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl g++ qemu-system-x86 qemu-system-gui ovmf mtools dosfstools`.
 
 ```bash
 git clone https://github.com/wkoch/HaikuOS.git
@@ -47,7 +47,7 @@ python3 tools/probook.py verify
 
 A compilação usa GCC e os cabeçalhos da própria mídia oficial em uma VM descartável, sem rede e com discos virtuais. O host baixa a ISO e o código antes do boot. O programa confere o SHA-256 da ISO, extrai o código do driver pelo commit fixado e aplica os patches em uma cópia privada. O resultado usa o kernel oficial. Não recompila todo o sistema nem grava dispositivos físicos.
 
-O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação ABNT2 nas duas variantes e o teclado virtual na experimental. Na variante USB experimental, testa ainda a entrada HDA silenciosa, a saída de áudio e o histórico do painel a cada reinício do teste. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
+O comando `verify` confere o manifesto e as somas, inicializa cada imagem por USB e NVMe emulados e compara a unidade de boot reportada pelo Haiku com a esperada. Também executa `probook-report`, valida os pacotes e testa digitação ABNT2 nas duas variantes e o teclado virtual na experimental. Na variante USB experimental, testa ainda a entrada HDA silenciosa, a saída de áudio e o histórico do painel a cada reinício do teste. Na variante NVMe experimental, injeta um tom sintético e verifica a frequência após a captura e a reprodução. Os relatórios de QEMU ficam em `out/checks/`. A verificação usa discos temporários e não instala o sistema.
 
 O cache fica em `~/.cache/haiku-probook/`. Ao recompilar, a mídia anterior é movida para `out/previous-*/media/`. Cada conjunto ocupa cerca de 2,8 GB. Remova os antigos quando não precisar deles. O kit e os logs de teste em `out/` são regenerados. Se necessário, indique o firmware com `OVMF_CODE=/caminho/OVMF_CODE_4M.fd`. A automação usa os menus em inglês e o teclado padrão da imagem. Se o boot demorar, aumente `BOOT_WAIT` em segundos. Consulte `out/build.log` ou `out/timeout.ppm` em caso de erro. A emulação sem KVM pode exigir ajustes.
 

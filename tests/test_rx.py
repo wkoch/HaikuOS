@@ -14,13 +14,15 @@ using uint32 = unsigned;
 using bigtime_t = long long;
 using addr_t = unsigned long;
 struct pch_i2c_sim_info { addr_t registers; bool readwait; };
+enum { PCH_IC_RAW_INTR_STAT = 16, PCH_IC_INTR_STAT_TX_ABRT = 32,
+    PCH_IC_INTR_STAT_RX_OVER = 64, PCH_IC_INTR_STAT_TX_OVER = 128 };
 enum { PCH_IC_INTR_MASK = 1, PCH_IC_RXFLR, PCH_IC_INTR_STAT_RX_FULL, B_RELATIVE_TIMEOUT };
 static bool published, armed;
 static uint32 fifo, mask;
 static int scenario;
 static bigtime_t now;
 bigtime_t system_time() { return now; }
-uint32 read32(addr_t reg) { assert(reg == PCH_IC_RXFLR); return fifo; }
+uint32 read32(addr_t reg) { if (reg == PCH_IC_RAW_INTR_STAT) return 0; assert(reg == PCH_IC_RXFLR); return fifo; }
 void write32(addr_t reg, uint32 val) {
     assert(reg == PCH_IC_INTR_MASK);
     mask = val;

@@ -62,6 +62,10 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]] && grep -q '^boot /dev/
                     2) grep -qx 'panel hits=9 primary=9 secondary=0 up=9' "$file" ;;
                     3) grep -qx 'panel hits=1 primary=2 secondary=0 up=2' "$file" ;;
                     4)
+                        grep -E '^audio_(test|meter|replay) ' "$file"
+                        grep -qx 'audio_test flat' "$file"
+                        grep -Eq '^audio_meter buffers=[1-9][0-9]* span_ppm=0$' "$file"
+                        grep -qx 'audio_replay skipped' "$file"
                         grep -qx 'panel hits=0 primary=0 secondary=0 up=0' "$file"
                         grep -qx 'snapshot 0 panel hits=0 primary=0 secondary=0 up=0' "$file"
                         grep -qx 'snapshot 1 panel hits=9 primary=9 secondary=0 up=9' "$file"
@@ -76,5 +80,11 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]] && grep -q '^boot /dev/
         [[ $found == true ]]
     done
     echo "panel history OK"
+fi
+if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]] && grep -q '^boot /dev/disk/nvme/' status.txt; then
+    probook-audio --listen >replay.txt
+    cat replay.txt
+    grep -qx 'audio_input signal' replay.txt
+    grep -qx 'audio_replay sent' replay.txt
 fi
 echo PROBOOK_SMOKE_OK

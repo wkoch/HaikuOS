@@ -96,7 +96,8 @@ def stage(lock, dest):
     notice = [output(*git, 'show', rev + ':License.md'), rev]
     roots = {DRIVERS + '/i2c_hid': 'i2c_hid', DRIVERS + '/hid_shared': 'hid_shared',
              PCH: 'pch', ACPICA: 'acpica'}
-    paths = {'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h'}
+    paths = {'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h',
+             'headers/private/i2c/i2c.h': 'sim/i2c.h'}
     for directory, local in roots.items():
         for name in output(*git, 'ls-tree', '-r', '--name-only', rev, directory).splitlines():
             if name.endswith(('.cpp', '.h')):
@@ -152,8 +153,11 @@ def main():
         import verify
         verify.run(lock, CACHE, OUT)
     else:
+        import check_controller
         import media
-        media.build(iso(lock), prepare(lock), CACHE, OUT)
+        kit = prepare(lock)
+        check_controller.check(kit)
+        media.build(iso(lock), kit, CACHE, OUT)
 
 
 if __name__ == '__main__':

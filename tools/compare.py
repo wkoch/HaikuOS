@@ -24,6 +24,10 @@ def input_status(report):
         if line in ('bluetooth_server running', 'bluetooth_server not_observed'):
             yield 'Servidor Bluetooth  ' + ('observado' if line.endswith('running')
                                             else 'não observado na coleta')
+        if re.fullmatch(r'audio_meter buffers=[0-9]{1,10} span_ppm=[0-9]{1,7}', line):
+            yield line
+        if line in ('audio_replay sent', 'audio_replay failed', 'audio_replay skipped'):
+            yield line
         if line in ('probook/i2c AMDI0010-rx', 'audio_output sent', 'audio_output failed'):
             yield line
         if re.fullmatch(r'panel hits=[0-9] primary=\d{1,10} secondary=\d{1,10} up=\d{1,10}', line):
