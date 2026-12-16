@@ -1,0 +1,82 @@
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -35,7 +35,7 @@
+ 			void				Removed();
+ 			bool				IsRemoved() const { return fRemoved; }
+ 
+-			status_t			MaybeScheduleTransfer(HIDReport *report);
++			status_t			MaybeScheduleTransfer(HIDReport* report, bigtime_t& retryAt);
+ 
+ 			status_t			SendReport(HIDReport *report);
+ 
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -248,6 +248,9 @@
+ 		atomic_add(&fInvalid, 1);
+ 		return;
+ 	}
++	// Another handler can have fetched this report. Wake its owner even
++	// when the next bus read is still several milliseconds away.
++	target->fConditionVariable.NotifyAll();
+ 	atomic_add(&fPackets, 1);
+ 	// Allow a prompt follow-up read on active devices. Preserve idle and
+ 	// transport error backoff when there is no input.
+@@ -258,7 +261,7 @@
+ 
+ 
+ status_t
+-HIDDevice::MaybeScheduleTransfer(HIDReport* report)
++HIDDevice::MaybeScheduleTransfer(HIDReport* report, bigtime_t& retryAt)
+ {
+ 	if (fRemoved)
+ 		return B_DEV_NOT_READY;
+@@ -269,10 +272,14 @@
+ 	// own ID. The active payload remains separate until DoneProcessing().
+ 	uint8* data = report->fPending.Pop();
+ 	if (data == NULL && system_time() >= fTransferLastschedule) {
+-		fTransferLastschedule = system_time() + 8000;
++		// Preserve the previous idle cadence (three 3 ms waits). A valid
++		// packet still selects the earlier 4 ms deadline in PollInput().
++		fTransferLastschedule = system_time() + 9000;
+ 		PollInput();
+ 		data = report->fPending.Pop();
+ 	}
++	// Copy the deadline before releasing the transfer lock.
++	retryAt = fTransferLastschedule;
+ 	report->fCurrentReport = data;
+ 	atomic_set(&fTransferScheduled, 0);
+ 	return data != NULL ? B_OK : B_BUSY;
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -234,12 +234,29 @@
+ 		// Consume a queued button edge under the same lock as a fresh report.
+ 		if (pending != NULL && *pending)
+ 			return B_OK;
+-		status_t status = fParser->Device()->MaybeScheduleTransfer(this);
++		// Register before checking the queue to cover a packet arriving
++		// between the check and the actual wait.
++		ConditionVariableEntry entry;
++		fConditionVariable.Add(&entry);
++		bigtime_t retryAt = 0;
++		status_t status = fParser->Device()->MaybeScheduleTransfer(this, retryAt);
+ 		if (status == B_OK)
+ 			return B_OK;
+ 		atomic_set(&fBusyCount, 0);
+ 		if (status != B_BUSY)
+ 			return status;
+-	}
++		const bigtime_t now = system_time();
++		if (retryAt > now) {
++			// Respect the caller's shorter timeout. Recheck removal even
++			// during transport backoff, without polling every 3 ms.
++			if (retryAt - now > 9000)
++				retryAt = now + 9000;
++			if (timeout >= 0 && timeout < retryAt - now)
++				retryAt = now + timeout;
++			status = entry.Wait(B_ABSOLUTE_TIMEOUT | B_CAN_INTERRUPT, retryAt);
++			return status == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
++		}
++	}
++	// Contended or overrun. Keep the bounded fallback instead of spinning.
+ 	return snooze(3000) == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
+ }

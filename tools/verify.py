@@ -18,7 +18,7 @@ else:
 def check_artifacts(directory, lock):
     if json.loads((directory / 'release.json').read_text()) != lock:
         raise ValueError('As imagens pertencem a outra base. Recompile antes de testar.')
-    expected = {'probook.img', 'probook-i2c.img', 'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_browser', 'probook_teclado'}
+    expected = {'probook.img', 'probook-i2c.img', 'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_reader', 'probook_teclado'}
     for line in (directory / 'SHA256SUMS').read_text().splitlines():
         pair = re.fullmatch(r'([0-9a-f]{64})  (probook(?:-i2c)?\.img|probook_\w+-[\w.-]+\.hpkg)', line)
         if not pair:
@@ -36,15 +36,17 @@ def check_artifacts(directory, lock):
 def check_status(text, bus, experimental):
     lines = text.splitlines()
     variant = 'i2c' if experimental else 'base'
+    vram = 32768 if bus == 'nvme' else 16384
     if (not lines or lines[-1] != 'PROBOOK_SMOKE_OK'
             or not any(line.startswith(f'boot /dev/disk/{bus}/') for line in lines)
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
             or 'gl pixel OK' not in lines
-            or (experimental and not {'gpu aperture OK', 'gpu staging OK'} <= set(lines))
+            or (experimental and not {'gpu aperture OK', 'gpu staging OK', f'gpu memory {vram} OK'} <= set(lines))
             or (experimental and bus == 'nvme' and not
-                {f'firefox {mode} {checks} OK' for mode in ('normal', 'eco')
-                 for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture')} <= set(lines))
+                ({f'firefox normal {checks} OK'
+                  for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture', 'motion')}
+                 | {'firefox reader original OK', 'firefox reader saved OK'}) <= set(lines))
             or (experimental and 'keyboard Ação' not in lines)
             or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
@@ -59,6 +61,36 @@ def keyboard_test(work):
             x = (width - 1 - w) / 2 + w * (col + .5) / 12
             y = height - 8 - h + h * (row + .5) / 6
             media.tap(execute, x, y, width, height)
+
+
+def reader_test(monitor, work, results, label, vm):
+    """Two real clicks on the rendered pages. Identify the solid button fill."""
+    with media.tablet(work) as (execute, width, height):
+        for step, color in [('blog', '934627'), ('news', 'a02824')]:
+            pixel = bytes.fromhex(color)
+            dest = results / f'{label}-{step}.ppm'
+            for _ in range(95):
+                if vm.poll() is not None:
+                    return
+                data = media.capture(monitor, work, dest)
+                pos = data.find(pixel*70)
+                if pos >= 0 and pos % 3 == 0:
+                    y, x = divmod(pos//3, width)
+                    if step == 'news':
+                        # Left neighbour of the primary action saves this site.
+                        x -= 100
+                    else:
+                        x += 48
+                    time.sleep(.8)
+                    media.tap(execute,x,y+17,width,height)
+                    # Leave the button so :hover cannot darken the next page.
+                    execute('input-send-event', events=[
+                        {'type': 'abs', 'data': {'axis': 'y', 'value': 15000}}])
+                    print(label, step, 'clique', x, y+17, flush=True)
+                    break
+                time.sleep(1)
+            else:
+                return
 
 
 def panel_test(monitor, work, results, label):
@@ -146,6 +178,9 @@ def _boot(image, bus, cache, results, failed):
                '-device', 'qemu-xhci', '-device', 'usb-tablet',
                '-device', f'{device},drive=os,bootindex=1',
                '-drive', 'format=raw,file=exchange.img']
+        if replay:
+            # Exercise a different DISPI memory size on the NVMe boot.
+            cmd.extend(['-vga', 'none', '-device', 'VGA,vgamem_mb=32'])
         if experimental and bus == 'usb':
             # Silent virtual HDA with no access to the host audio system.
             cmd.extend(['-audiodev', 'none,id=silent', '-device', 'ich9-intel-hda',
@@ -169,6 +204,8 @@ def _boot(image, bus, cache, results, failed):
                         if vm.poll() is not None:
                             break
                         media.key(monitor, key)
+                    if replay:
+                        reader_test(monitor, work, results, label, vm)
                     if experimental and bus == 'usb' and vm.poll() is None:
                         panel_test(monitor, work, results, label)
                     try:

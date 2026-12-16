@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.10.0-1
+version=0.12.0-2
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -31,7 +31,7 @@ requires {
     haiku
 }
 INFO
-    if [[ $name == probook_browser ]]; then
+    if [[ $name == probook_reader ]]; then
         sed -i '/^requires {/a\    firefox' "$work/$name/.PackageInfo"
     fi
     # packagefs prefers the system package even over a newer pch_i2c.
@@ -57,13 +57,13 @@ if [[ ${1:-} == --i2c ]]; then
     mkdir -p "$gpu/add-ons/kernel/drivers/bin" "$gpu/add-ons/kernel/drivers/dev/misc"
     cp probook_gpu.bin "$gpu/add-ons/kernel/drivers/bin/probook_gpu"
     ln -s ../../bin/probook_gpu "$gpu/add-ons/kernel/drivers/dev/misc/probook_gpu"
-    web="$work/probook_browser"
-    mkdir -p "$web/data/probook" "$web/data/deskbar/menu/Applications" "$web/bin"
-    cp eco.js "$web/data/probook/"
-    cp firefox-eco "$web/bin/"
-    chmod 755 "$web/bin/firefox-eco"
-    ln -s ../../../../bin/firefox-eco "$web/data/deskbar/menu/Applications/Firefox Eco"
-    package_dir probook_browser "Perfil opcional do Firefox com animações a 30 Hz"
+    fox="$work/probook_reader/apps/Firefox"
+    mkdir -p "$fox/browser/extensions" "$fox/browser/defaults/preferences"
+    cp leitura.xpi "$fox/browser/extensions/leitura@probook.local.xpi"
+    # Allow bundled extensions only in the application scope (4).
+    # Preserve automatic disabling in profile, user and system scopes.
+    echo 'pref("extensions.autoDisableScopes", 11);' > "$fox/browser/defaults/preferences/probook.js"
+    package_dir probook_reader "Leitura automática do Firefox para o ProBook"
     package_dir probook_gpu "Sonda PCI de vídeo do ProBook"
     drv="$work/probook_i2c"
     mkdir -p "$drv/add-ons/kernel/drivers/input" "$drv/documentation/probook_i2c"

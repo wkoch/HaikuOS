@@ -1,4 +1,4 @@
-// Read-only discovery. Do not reserve the display, map MMIO or submit work.
+// Read-only discovery. No display takeover, register writes or GPU submissions.
 #include <kernel.h>
 #include <KernelExport.h>
 #include <Drivers.h>
@@ -8,11 +8,31 @@
 #include <string.h>
 #include <new>
 #include "RenoirStage.h"
+#include "VideoMemory.h"
 
 using namespace ProBookGPU;
 int32 api_version = B_CUR_DRIVER_API_VERSION;
 static Snapshot sInfo;
 static MemoryCheck sMemory;
+static VideoMemory sVideo;
+
+static VideoMemory ReadVideoSize(const pci_info& info, const Snapshot& s,
+    const frame_buffer_boot_info* boot)
+{
+    const RegisterPage reg = SizeRegister(info, s);
+    if (!reg.physical || !boot)
+        return {};
+    void* page = nullptr;
+    area_id area = map_physical_memory("probook video capacity", reg.physical,
+        kRegisterPage, B_ANY_KERNEL_ADDRESS, B_KERNEL_READ_AREA | B_UNCACHED_MEMORY, &page);
+    if (area < B_OK)
+        return {};
+    const volatile uint8* p = (const volatile uint8*)page + reg.offset;
+    const uint32 value = reg.width == 4
+        ? *(const volatile uint32*)p : *(const volatile uint16*)p;
+    delete_area(area);
+    return Measure(s, boot->physical_frame_buffer-Memory(info.u.h0, 0).start, value);
+}
 
 // Once per driver load, never on an untrusted ioctl size or address.
 // No DMA mapping is assumed. Nothing is submitted to the device.
@@ -57,6 +77,7 @@ static status_t Probe(Snapshot* out)
                 boot = nullptr;
             uint16 command = pci->read_pci_config(p.bus, p.device, p.function, PCI_command, 2);
             *out = Inspect(p, command, boot);
+            sVideo = ReadVideoSize(p, *out, boot);
         }
         status = B_OK;
         break;
@@ -75,6 +96,8 @@ static status_t Close(void*) { return B_OK; }
 
 static status_t Control(void*, uint32 op, void* dest, size_t size)
 {
+    if (op == kVideoMemory && size == sizeof(sVideo) && IS_USER_ADDRESS(dest))
+        return user_memcpy(dest, &sVideo, size);
     if (op == kMemoryCheck && size == sizeof(sMemory) && IS_USER_ADDRESS(dest))
         return user_memcpy(dest, &sMemory, size);
     if (op != kSnapshot || size != sizeof(sInfo) || !IS_USER_ADDRESS(dest))

@@ -11,6 +11,12 @@ class Comparison(unittest.TestCase):
         self.assertIn('USB 1234:abCD  ID ausente no relatório', rows)
         self.assertIn('ACPI PNP0C50  presente', rows)
 
+    def test_video_capacity(self):
+        row = 'gpu_memory capacity_kib=524288 visible_kib=262144'
+        self.assertIn('262144 KiB visíveis', next(gpu_status(row)))
+        self.assertFalse(list(gpu_status(row.replace('262144', '900000'))))
+        self.assertFalse(list(gpu_status(row+' extra')))
+
     def test_gpu_preparation(self):
         record = 'gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0'
         report = ('gpu_pci 1002:1636 revision=198 mem=1 master=1\n'

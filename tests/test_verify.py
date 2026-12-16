@@ -34,15 +34,17 @@ class BootResults(unittest.TestCase):
 
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
-        text = ('firefox normal webgl h264 vp9 av1 OK\nfirefox eco webgl h264 vp9 av1 OK\n'
-                'firefox normal texture OK\nfirefox eco texture OK\n'
-                'gl pixel OK\ngpu aperture OK\ngpu staging OK\nfirefox normal wasm canvas vp8 OK\n'
-                'firefox eco wasm canvas vp8 OK\n' + text)
+        text = ('firefox normal webgl h264 vp9 av1 OK\n'
+                'firefox reader original OK\nfirefox reader saved OK\n'
+                'firefox normal motion OK\n'
+                'firefox normal texture OK\n'
+                'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
+                + text)
         verify.check_status(text, 'nvme', True)
-        for key in ('gpu aperture OK', 'gpu staging OK', 'texture OK', 'gl pixel OK', 'firefox normal', 'firefox eco'):
+        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu memory', 'texture OK', 'motion OK', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
-        usb = text.replace('/nvme/', '/usb/')
+        usb = text.replace('/nvme/', '/usb/').replace('32768', '16384')
         with self.assertRaises(RuntimeError):
             verify.check_status(usb, 'usb', True)
         verify.check_status(usb.replace('PROBOOK_SMOKE_OK', 'hda flat sent\npanel history OK\nPROBOOK_SMOKE_OK'),
@@ -79,7 +81,7 @@ class Media(unittest.TestCase):
             (path / 'release.json').write_text(json.dumps(lock))
             rows = []
             for name in ['probook.img', 'probook-i2c.img', 'probook_tools-1.hpkg',
-                         'probook_i2c-1.hpkg', 'probook_gpu-1.hpkg', 'probook_browser-1.hpkg', 'probook_teclado-1.hpkg']:
+                         'probook_i2c-1.hpkg', 'probook_gpu-1.hpkg', 'probook_reader-1.hpkg', 'probook_teclado-1.hpkg']:
                 (path / name).write_bytes(b'test')
                 rows.append(f'{verify.media.sha256(path / name)}  {name}\n')
             sums = path / 'SHA256SUMS'

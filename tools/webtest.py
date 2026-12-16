@@ -17,6 +17,12 @@ FILES = {'/': ('text/html; charset=utf-8', 'web.html'), '/probe.webm': ('video/w
          '/h264.mp4': ('video/mp4', 'h264.mp4')}
 
 
+def check_motion(sample):
+    if (not sample or sample['reduced'] is not False or sample['ms'] < 3900
+            or sample['animations'] != 18):
+        raise RuntimeError(f'Expected all CSS animations: {sample}')
+
+
 def check_texture(value):
     # Preserve tolerance for different YUV conversions in Canvas and GL.
     if type(value) not in (float, int) or not 0 <= value <= 4:
@@ -27,8 +33,8 @@ def check_video(samples):
     if set(samples) != {'h264', 'vp9', 'av1'}:
         raise RuntimeError('Missing video tests')
     for codec, sample in samples.items():
-        if (sample['status'] != 'played' or sample['total'] != 150
-                or not 0 <= sample['dropped'] < 150 or sample['ms'] < 4500):
+        if (sample['status'] != 'played' or sample['total'] != 300
+                or not 0 <= sample['dropped'] < 300 or sample['ms'] < 4500):
             raise RuntimeError(f'Incomplete playback: {codec}')
 
 
@@ -46,6 +52,29 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path in ('/', '/remember', '/site.css', '/probe.webm', '/again', '/confirmed', '/saved'):
+            self.server.requests.append(self.path)
+            print('browser GET', self.path, flush=True)
+        if self.path in ('/confirmed', '/saved', '/site.css'):
+            self.send_response(204)
+            self.end_headers()
+            if self.path == '/saved':
+                self.server.done.set()
+            if self.path == '/confirmed':
+                self.server.confirmed.set()
+            return
+        if self.path in ('/remember', '/again'):
+            signal = '/confirmed' if self.path == '/again' else '/saved'
+            data = ('<!doctype html><meta charset="utf-8"><meta property="article:section" content="Cidade">'
+                    '<article><h1>O jornal da serra</h1><p>Exemplo de uma notícia local com título, '
+                    'editoria e texto para a segunda rodada do navegador.</p></article>'
+                    f'<script>fetch("{signal}")</script>').encode()
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == '/start':
             self.server.started = cpu()
             self.send_response(204)
@@ -63,15 +92,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if self.path not in ('/result', '/video') or not 1 <= int(self.headers['Content-Length']) <= 1024:
+        if self.path not in ('/result', '/video', '/motion') or not 1 <= int(self.headers['Content-Length']) <= 1024:
             self.send_error(400)
             return
         self.server.end = cpu()
         result = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path == '/video':
+        if self.path == '/motion':
+            load = load_percent(self.server.started, self.server.end)
+            self.server.motion = result
+            print(f"motion reduced={result['reduced']} "
+                  f"animations={result['animations']} ms={result['ms']} vm_cpu={load:.1f}%", flush=True)
+        elif self.path == '/video':
             codec = result['codec']
             load = load_percent(self.server.started, self.server.end)
-            print(f"video {self.server.mode} {codec} status={result['status']} "
+            print(f"video {codec} status={result['status']} "
                   f"total={result['total']} dropped={result['dropped']} "
                   f"ms={result['ms']} vm_cpu={load:.1f}%", flush=True)
             self.server.video[codec] = result
@@ -79,30 +113,40 @@ class Handler(BaseHTTPRequestHandler):
             self.server.result = result
         self.send_response(204)
         self.end_headers()
-        if self.path == '/result':
+        if self.path == '/result' and not result['ok']:
             self.server.done.set()
 
 
-def run(mode):
+def run():
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.done = threading.Event()
+        server.confirmed = threading.Event()
+        server.requests = []
         server.started = None
-        server.mode = mode
         server.video = {}
+        server.motion = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = 'http://127.0.0.1:%d/' % server.server_port
-        print('firefox starting', mode, flush=True)
-        if mode == 'eco':
-            cmd = ['/system/bin/firefox-eco', url]
-        else:
-            profile = Path('/tmp/probook-webtest')
-            profile.mkdir()
-            cmd = ['/system/apps/Firefox/Firefox', '-no-remote', '-profile', str(profile), url]
-        with open('firefox-' + mode + '.log', 'w') as log:
-            firefox = subprocess.Popen(cmd, stdout=log, stderr=log)
+        profile = Path('/tmp/probook-webtest')
+        profile.mkdir()
+        # Simulate navigation from an already open browser. During cold
+        # startup Firefox can open command-line URLs before loading add-ons.
+        def launch(path):
+            start = profile/'launch.html'
+            start.write_text('<!doctype html><script>setTimeout(()=>location.replace('
+                             + json.dumps(url+path) + '),4000)</script>')
+            return ['/system/apps/Firefox/Firefox', '-no-remote', '-profile', str(profile), start.as_uri()]
+        with open('firefox.log', 'w') as log:
+            firefox = subprocess.Popen(launch(''), stdout=log, stderr=log)
             try:
-                if not server.done.wait(95):
+                for _ in range(120):
+                    if server.done.wait(1):
+                        break
+                    if _ == 16 and (profile/'extensions.json').exists():
+                        addons = json.loads((profile/'extensions.json').read_text())['addons']
+                        print('reader addon', [(a['id'],a['active']) for a in addons if 'probook.local' in a['id']])
+                else:
                     raise RuntimeError('Firefox timeout')
                 result = server.result
                 print('firefox result', result, flush=True)
@@ -111,17 +155,23 @@ def run(mode):
                     raise RuntimeError('Browser test incomplete')
                 if not result['webgl']:
                     raise RuntimeError('WebGL pixel readback failed')
+                check_motion(server.motion)
+                print('firefox normal motion OK', flush=True)
                 check_texture(result.get('texture'))
-                print(f'firefox {mode} texture OK', flush=True)
+                print('firefox normal texture OK', flush=True)
                 check_video(server.video)
-                print(f'firefox {mode} webgl h264 vp9 av1 OK', flush=True)
+                print('firefox normal webgl h264 vp9 av1 OK', flush=True)
                 load = load_percent(server.started, server.end)
                 hz = 1000*result['frames']/result['ms']
-                print(f'firefox {mode} fps={hz:.1f} vm_cpu={load:.1f}% webgl={result["webgl"]}', flush=True)
-                print(f'firefox {mode} wasm canvas vp8 OK', flush=True)
-                return hz
+                print(f'firefox normal fps={hz:.1f} vm_cpu={load:.1f}% webgl={result["webgl"]}', flush=True)
+                print('firefox normal wasm canvas vp8 OK', flush=True)
+                if (server.requests[:2] != ['/', '/'] or server.requests.count('/remember') != 2
+                        or '/site.css' not in server.requests or '/saved' not in server.requests):
+                    raise RuntimeError(f'Reader flow incomplete: {server.requests}')
+                print('firefox reader original OK', flush=True)
+                subprocess.run(['sync'], check=True)
+                time.sleep(2)
             finally:
-                server.shutdown()
                 if firefox.poll() is None:
                     firefox.terminate()
                     try:
@@ -129,10 +179,22 @@ def run(mode):
                     except subprocess.TimeoutExpired:
                         firefox.kill()
 
+            time.sleep(2)
+            with subprocess.Popen(launch('again'),stdout=log,stderr=log) as reopened:
+                try:
+                    if not server.confirmed.wait(35):
+                        raise RuntimeError('Reader preference missing after Firefox restart')
+                    addons = json.loads((profile/'extensions.json').read_text())['addons']
+                    if not any(a['id'] == 'leitura@probook.local' and a['active'] for a in addons):
+                        raise RuntimeError('Reader inactive after Firefox restart')
+                    print('firefox reader saved OK', flush=True)
+                    subprocess.run(['sync'], check=True)
+                finally:
+                    reopened.kill()
+                    server.shutdown()
+            return hz
+
 
 if __name__ == '__main__':
-    normal = run('normal')
-    time.sleep(2)
-    eco = run('eco')
-    if eco > 34:
-        raise RuntimeError('Firefox Eco ignored the frame rate setting')
+    if run() < 45:
+        raise RuntimeError('Animation rate below 45 fps in the reference VM')

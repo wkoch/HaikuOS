@@ -9,6 +9,11 @@ import shutil
 import subprocess
 import tempfile
 
+if __package__:
+    from . import reader
+else:
+    import reader
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'release.json'
 OUT = ROOT / 'out'
@@ -129,6 +134,7 @@ def prepare(lock):
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         src = Path(tmp) / 'kit'
         stage(lock, src)
+        reader.pack(src)
         dest = OUT / 'kit'
         if dest.exists():
             shutil.rmtree(dest)

@@ -23,6 +23,16 @@ def check(kit, sanitize=False):
                         '-I', kit / 'pch', ROOT / 'tests/pch_sim.cpp', '-o', tmp / 'pch'], check=True)
         subprocess.run([tmp / 'pch'], timeout=10, check=True)
 
+        for name, path, method in [('schedule', 'i2c_hid/HIDDevice.cpp', 'HIDDevice::MaybeScheduleTransfer'),
+                                   ('wait', 'hid_shared/HIDReport.cpp', 'HIDReport::WaitForReport')]:
+            source = (kit / path).read_text()
+            start = source.index('status_t\n' + method + '(')
+            end = source.index('\n}', start) + 2
+            (tmp / f'{name}.inc').write_text(source[start:end])
+        subprocess.run(['g++', *flags, '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
+                        ROOT / 'tests/wait_sim.cpp', '-o', tmp / 'wait'], check=True)
+        subprocess.run([tmp / 'wait'], timeout=10, check=True)
+
         header = (kit / 'sim/input.h').read_text()
         end = header.index('} tablet_movement;') + len('} tablet_movement;')
         (tmp / 'keyboard_mouse_driver.h').write_text(header[header.rindex('typedef struct {', 0, end):end])

@@ -1,0 +1,135 @@
+// Exercise the prepared Haiku wait and transfer methods with a deterministic clock.
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include "ProBookPackets.h"
+
+using status_t = int;
+using bigtime_t = int64_t;
+using uint8 = uint8_t;
+enum { B_OK, B_BUSY, B_DEV_NOT_READY, B_INTERRUPTED, B_TIMED_OUT };
+enum { B_ABSOLUTE_TIMEOUT = 1, B_CAN_INTERRUPT = 2 };
+static bigtime_t now;
+static bool interrupt, inject;
+static int waits;
+static int atomic_test_and_set(int* p, int value, int expected)
+{
+    int old = *p;
+    if (old == expected) *p = value;
+    return old;
+}
+static void atomic_set(int* p, int value) { *p = value; }
+static bigtime_t system_time() { return now; }
+static int snooze(bigtime_t delay) { now += delay; return B_OK; }
+
+struct ConditionVariableEntry {
+    bool notified = false;
+    ConditionVariableEntry** owner = nullptr;
+    ~ConditionVariableEntry() { if (owner) *owner = nullptr; }
+    int Wait(int flags, bigtime_t deadline) {
+        assert(flags == (B_ABSOLUTE_TIMEOUT|B_CAN_INTERRUPT));
+        ++waits;
+        if (interrupt) return B_INTERRUPTED;
+        if (notified) return B_OK;
+        assert(deadline >= now && deadline-now <= 9000);
+        now = deadline;
+        return B_TIMED_OUT;
+    }
+};
+struct ConditionVariable {
+    ConditionVariableEntry* entry = nullptr;
+    void Add(ConditionVariableEntry* e) { assert(!entry); entry = e; e->owner = &entry; }
+    void NotifyAll() { if (entry) entry->notified = true; }
+};
+struct HIDReport;
+struct HIDDevice {
+    bool fRemoved = false;
+    int fTransferScheduled = 0, reads = 0;
+    bigtime_t fTransferLastschedule = 0;
+    HIDReport* report = nullptr;
+    status_t MaybeScheduleTransfer(HIDReport*, bigtime_t&);
+    void PollInput();
+};
+struct Parser {
+    HIDDevice device;
+    HIDDevice* Device() { return &device; }
+};
+struct HIDReport {
+    Parser* fParser;
+    int fBusyCount = 0;
+    ConditionVariable fConditionVariable;
+    ProBookELAN::Queue fPending;
+    uint8* fCurrentReport = nullptr;
+    explicit HIDReport(Parser* p) : fParser(p) { assert(fPending.Init(1)); }
+    status_t WaitForReport(bigtime_t timeout=INT64_MAX, const bool* pending=nullptr);
+};
+void HIDDevice::PollInput()
+{
+    ++reads;
+    assert(report->fConditionVariable.entry);
+    if (inject) {
+        uint8 value = 7;
+        bool dropped = false;
+        assert(report->fPending.Push(&value, 1, dropped) && !dropped);
+        report->fConditionVariable.NotifyAll();
+        fTransferLastschedule = now+4000;
+    }
+}
+#include "schedule.inc"
+#include "wait.inc"
+
+int main()
+{
+    Parser p;
+    HIDReport r(&p);
+    auto& d = p.device;
+    d.report = &r;
+    // Previous 3 ms retries with an 8 ms minimum idle interval.
+    int baselineReads = 0, baselineWaits = 0;
+    bigtime_t due = 0;
+    for (bigtime_t t = 0; t < 8000000; t += 3000) {
+        if (t >= due) {
+            ++baselineReads;
+            due = t+8000;
+        }
+        ++baselineWaits;
+    }
+    while (now < 8000000) {
+        assert(r.WaitForReport() == B_BUSY);
+        assert(!r.fBusyCount && !d.fTransferScheduled && !r.fConditionVariable.entry);
+    }
+    assert(d.reads == baselineReads && waits*3 == baselineWaits && now == 8001000);
+    printf("8 s idle: %d reads, waits %d -> %d (zero transaction time)\n",
+        d.reads, baselineWaits, waits);
+    const auto active = now;
+    inject = true;
+    assert(r.WaitForReport() == B_OK && *r.fCurrentReport == 7);
+    assert(!r.fConditionVariable.entry && r.fBusyCount == 1);
+    r.fBusyCount = 0;
+    assert(r.WaitForReport() == B_BUSY && now == active+4000);
+    d.fTransferLastschedule = now+50000;
+    assert(r.WaitForReport() == B_BUSY && now == active+13000);
+    assert(r.WaitForReport(200) == B_BUSY && now == active+13200);
+    interrupt = true;
+    assert(r.WaitForReport() == B_INTERRUPTED && !r.fBusyCount && !r.fConditionVariable.entry);
+    interrupt = false;
+    d.fTransferScheduled = 1;
+    assert(r.WaitForReport() == B_BUSY && now == active+16200);
+    d.fTransferScheduled = 0;
+    d.fRemoved = true;
+    assert(r.WaitForReport() == B_DEV_NOT_READY && !r.fBusyCount);
+    d.fRemoved = false;
+    const bool pending = true;
+    assert(r.WaitForReport(INT64_MAX, &pending) == B_OK && r.fBusyCount == 1);
+    r.fBusyCount = 0;
+
+    // Simulate a sibling fetching our packet after queue check, before sleep.
+    ConditionVariableEntry entry;
+    r.fConditionVariable.Add(&entry);
+    bigtime_t retry = 0;
+    assert(d.MaybeScheduleTransfer(&r, retry) == B_BUSY);
+    const auto start = now;
+    d.PollInput();
+    assert(entry.Wait(B_ABSOLUTE_TIMEOUT|B_CAN_INTERRUPT, retry) == B_OK && now == start);
+    assert(d.MaybeScheduleTransfer(&r, retry) == B_OK && *r.fCurrentReport == 7);
+}

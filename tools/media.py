@@ -220,7 +220,7 @@ def build(base, kit, cache, out):
         subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)
         packages = sorted(work.glob('*.hpkg'))
         if {path.name.split('-')[0] for path in packages} != {
-                'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_browser', 'probook_teclado'} or len(packages) != 5:
+                'probook_tools', 'probook_i2c', 'probook_gpu', 'probook_reader', 'probook_teclado'} or len(packages) != 5:
             raise RuntimeError('Faltam pacotes na imagem de compilação')
         save_media(variants + packages, kit / 'release.json', out)
         print(out / 'media')

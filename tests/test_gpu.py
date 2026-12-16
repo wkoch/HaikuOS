@@ -23,7 +23,7 @@ class Renoir(unittest.TestCase):
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                             '-I', Path(__file__).resolve().parents[1] / 'native',
                             '-x', 'c++', '-', '-o', binary], check=True, text=True, input=r"""
-#include "Renoir.h"
+#include "VideoMemory.h"
 #include <cassert>
 
 struct PCI {
@@ -65,6 +65,39 @@ int main() {
     auto s = Inspect(p, 6, &fb);
     assert(s.memoryEnabled && s.masterEnabled && s.bootInBar0 && s.stride == 7680);
     assert(s.bar0Bytes == 256*1024*1024 && s.bar5Bytes == 512*1024);
+    auto reg = SizeRegister(p, s);
+    assert(reg.physical == 0xf0003000 && reg.width == 4 && reg.offset == 0x78c);
+    auto memory = Measure(s, 0x100000, 512);
+    assert(memory.capacityKiB == 524288 && memory.visibleKiB == 262144);
+    assert(!Measure(s, 0x100000, 8).capacityKiB);
+    assert(!Measure(s, 0, UINT32_MAX).capacityKiB);
+    assert(!Measure(s, 0, 0).capacityKiB);
+    assert(!Measure(s, UINT64_MAX-42, 512).capacityKiB);
+    assert(!SizeRegister(p, Inspect(p, 0, &fb)).physical);
+    assert(!SizeRegister(p, Inspect<PCI,Boot>(p, 6, nullptr)).physical);
+    h.subsystem_id++;
+    assert(!SizeRegister(p, s).physical);
+    h.subsystem_id--;
+    h.base_register_flags[5] = 8;
+    assert(!SizeRegister(p, s).physical);
+    h.base_register_flags[5] = 0;
+    h.base_register_sizes[5] = 0x2000;
+    assert(!SizeRegister(p, s).physical);
+    h.base_register_sizes[5] = 0x80000;
+    auto overlap = p;
+    overlap.u.h0.base_registers[1] = 0;
+    overlap.u.h0.base_registers[0] = 0xf0000000;
+    assert(!SizeRegister(overlap, s).physical);
+    auto qemu = p;
+    qemu.vendor_id = 0x1234;
+    qemu.device_id = 0x1111;
+    qemu.u.h0.base_registers[2] = 0xfe000000;
+    qemu.u.h0.base_register_sizes[2] = 4096;
+    auto vga = Inspect(qemu, 6, &fb);
+    reg = SizeRegister(qemu, vga);
+    assert(reg.physical == 0xfe000000 && reg.width == 2 && reg.offset == 0x514);
+    assert(Measure(vga, 0, 256).capacityKiB == 16384);
+    assert(!Measure(vga, 0, 65535).capacityKiB);
     assert(!Memory(h, 1).bytes && !Memory(h, 6).bytes);
     fb.physical_frame_buffer = 0x210000000ULL - 7680*1080;
     assert(Inspect(p, 2, &fb).bootInBar0);

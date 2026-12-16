@@ -24,10 +24,16 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     grep -q '^gpu_pci 1234:1111 .*mem=1 ' report.txt
     grep -q '^gpu_boot .* in_bar0=1$' report.txt
     grep -q '^probook_gpu-' report.txt
-    grep -q '^probook_browser-' report.txt
+    if grep -q '^probook_browser-' report.txt; then exit 1; fi
+    grep -q '^probook_reader-' report.txt
+    test -f /system/apps/Firefox/browser/extensions/leitura@probook.local.xpi
     grep -q '^firefox-' report.txt
-    test -x /system/bin/firefox-eco
+    test ! -e /system/bin/firefox-eco
     echo 'gpu aperture OK'
+    size=16384
+    if grep -q '^boot /dev/disk/nvme/' status.txt; then size=32768; fi
+    grep -qx "gpu_memory capacity_kib=$size visible_kib=$size" report.txt
+    echo "gpu memory $size OK"
     grep -Eq '^gpu_staging pages=34 runs=([1-9]|[12][0-9]|3[0-5]) commands=1024 copy=65536 submitted=0$' report.txt
     echo 'gpu staging OK'
     if ! grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then

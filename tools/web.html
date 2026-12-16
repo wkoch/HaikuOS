@@ -1,11 +1,29 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>ProBook · Teste de navegação</title>
+<meta name="author" content="Equipe ProBook">
+<link rel="stylesheet" href="/site.css">
 <style>
+article#story { display:none }
 body { margin: 32px; background: #173344; color: white; font: 22px system-ui }
 video { width: 160px; vertical-align: middle; margin-right: 24px }
 canvas { display: block; margin-top: 22px; border-radius: 8px }
+#loading { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; width:min(960px,90vw) }
+#loading article { background:white; padding:12px; border-radius:8px }
+#loading div { background:linear-gradient(105deg,#d2dde5 35%,#f5f9fc 50%,#d2dde5 65%);
+    background-size:300% 100%; animation:sweep 1.5s linear infinite; height:104px }
+#loading div + div { margin-top:14px; height:16px; width:75% }
+@keyframes sweep { from {background-position:100% 0} to {background-position:0 0} }
+@media (prefers-reduced-motion: reduce) { #loading div {animation:none} }
 </style>
+<article id="story">
+<h1>Um caderno de viagem na Serra do Mar</h1>
+<p>O trem deixou Curitiba de manhã. Quando a neblina se abriu, as araucárias já tinham dado lugar às primeiras samambaias da encosta.</p>
+<h2>Da janela do vagão</h2>
+<p>Até Morretes, o caminho acompanha os rios. Entre um túnel e outro, a luz muda de repente e a mata quase toca o vidro.</p>
+<blockquote>Na volta, escolhi de novo o lugar junto à janela.</blockquote>
+<p><a href="/remember">Continuar a leitura</a></p>
+</article>
 <video src="/probe.webm" muted playsinline preload="auto"></video>
 <span>Haiku · Firefox</span>
 <canvas width="800" height="400"></canvas>
@@ -14,14 +32,17 @@ canvas { display: block; margin-top: 22px; border-radius: 8px }
 const video = document.querySelector('video');
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
-const report = data => fetch('/result', {method:'POST', body:JSON.stringify(data)});
+const report = async data => {
+    await fetch('/result', {method:'POST', body:JSON.stringify(data)});
+    if (data.ok) location.href = '/remember';
+};
 async function playback(codec, file) {
     const blob = await (await fetch('/' + file)).blob();
     const src = URL.createObjectURL(blob);
     const sample = {codec, status:'unsupported', total:0, dropped:0, ms:0};
     video.style.width = 'min(960px, 90vw)';
     const label = document.querySelector('span');
-    label.textContent = 'Firefox · ' + codec.toUpperCase() + ' · 1080p';
+    label.textContent = 'Firefox · ' + codec.toUpperCase() + ' · 1080p60';
     await fetch('/start');
     const start = performance.now();
     let timer;
@@ -120,6 +141,28 @@ async function capabilities() {
     return info;
 }
 
+// Isolate decorative CSS painting from decoding and the Canvas frame counter.
+async function motionTest() {
+    const grid = document.createElement('section');
+    grid.id = 'loading';
+    for (let i=0; i<9; ++i) {
+        const card = document.createElement('article');
+        card.append(document.createElement('div'), document.createElement('div'));
+        grid.append(card);
+    }
+    canvas.before(grid);
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    await delay(500);
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animations = grid.getAnimations({subtree:true}).length;
+    await fetch('/start');
+    const start = performance.now();
+    await delay(4000);
+    const ms = Math.round(performance.now()-start);
+    await fetch('/motion', {method:'POST', body:JSON.stringify({reduced, animations, ms})});
+    grid.remove();
+}
+
 async function test() {
     const module = await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
     if (!module.instance) throw Error('wasm');
@@ -151,8 +194,10 @@ async function test() {
     await playback('h264','h264.mp4');
     await playback('vp9','vp9.webm');
     await playback('av1','av1.webm');
+    await motionTest();
     await fetch('/start');
-    let count = 0;
+    const gaps = [];
+    let previous;
     const start = performance.now();
     function draw(now) {
         const elapsed = now-start;
@@ -165,9 +210,16 @@ async function test() {
             ctx.fillText('Rolagem de página  ·  ação, café e informação  ·  Haiku', 20, y);
             ctx.fillRect(600, y-18, 90+60*Math.sin(i+elapsed/500), 18);
         }
-        count++;
+        if (previous !== undefined) gaps.push(now-previous);
+        previous = now;
         if (elapsed < 4000) requestAnimationFrame(draw);
-        else report({ok:true, webgl, texture, features, frames:count, ms:Math.round(elapsed)});
+        else {
+            gaps.sort((a,b) => a-b);
+            const percentile = p => gaps[Math.ceil(gaps.length*p)-1];
+            report({ok:true, webgl, texture, features, frames:gaps.length+1, ms:Math.round(elapsed),
+                    p95_ms:percentile(.95), p99_ms:percentile(.99), max_ms:percentile(1),
+                    over_33ms:gaps.filter(t => t > 33.33).length});
+        }
     }
     requestAnimationFrame(draw);
 }

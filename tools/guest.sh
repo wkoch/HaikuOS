@@ -49,8 +49,8 @@ for port in 2 3; do
             cp "$pkg" "$packages/"
             cmp "$pkg" "$packages/$name"
         done
-        cp probook_browser-*.hpkg "$packages/"
-        cmp probook_browser-*.hpkg "$packages"/probook_browser-*.hpkg
+        cp probook_reader-*.hpkg "$packages/"
+        cmp probook_reader-*.hpkg "$packages"/probook_reader-*.hpkg
         cp probook_gpu-*.hpkg "$packages/"
         cmp probook_gpu-*.hpkg "$packages"/probook_gpu-*.hpkg
         cp probook_i2c-*.hpkg "$packages/"

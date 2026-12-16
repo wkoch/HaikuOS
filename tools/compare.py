@@ -27,6 +27,11 @@ def gpu_status(report):
         if boot:
             state = 'dentro de BAR0' if boot[3] == '1' else 'sem confirmação em BAR0'
             yield f'Vídeo no boot  {boot[1]} × {boot[2]}, framebuffer {state}'
+        capacity = re.fullmatch(r'gpu_memory capacity_kib=([0-9]{1,8}) visible_kib=([0-9]{1,8})', line)
+        if capacity and 0 < int(capacity[2]) <= int(capacity[1]) <= 16*1024*1024:
+            yield f'Memória de vídeo  {capacity[1]} KiB informados, {capacity[2]} KiB visíveis pela janela PCI'
+        if line == 'gpu_memory unavailable':
+            yield 'Capacidade de vídeo indisponível'
         memory = re.fullmatch(r'gpu_staging pages=34 runs=([1-9]|[12]\d|3[0-5]) '
                               r'commands=1024 copy=65536 submitted=0', line)
         if memory:
