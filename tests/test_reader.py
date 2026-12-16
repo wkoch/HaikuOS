@@ -9,6 +9,11 @@ from zipfile import ZipFile
 from tools import reader
 
 
+# The Ubuntu runner also exposes a Chromium launcher that may abort
+# before loading the test page. Prefer its installed Google Chrome.
+DOM_BROWSER = shutil.which('google-chrome') or shutil.which('chromium')
+
+
 class Bundle(unittest.TestCase):
     def test_xpi(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -29,7 +34,7 @@ class Bundle(unittest.TestCase):
     def test_navigation(self):
         subprocess.run(['node', Path(__file__).with_name('reader_background.js')], check=True, timeout=15)
 
-    @unittest.skipUnless(shutil.which('chromium') or shutil.which('google-chrome'), 'DOM engine absent')
+    @unittest.skipUnless(DOM_BROWSER, 'DOM engine absent')
     def test_extraction(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
@@ -37,8 +42,9 @@ class Bundle(unittest.TestCase):
             page.write_text('<!doctype html><meta charset="utf-8"><body><script>\n'
                             + (reader.ROOT/'extract.js').read_text() + '\n'
                             + Path(__file__).with_name('reader_cases.js').read_text() + '\n</script>')
-            check = subprocess.run([shutil.which('chromium') or shutil.which('google-chrome'),
+            check = subprocess.run([DOM_BROWSER,
                                     '--headless','--disable-background-networking','--disable-gpu',
                                     '--no-first-run','--user-data-dir='+str(folder/'profile'),
-                                    '--dump-dom', page.as_uri()],capture_output=True,text=True,timeout=25,check=True)
+                                    '--dump-dom', page.as_uri()],capture_output=True,text=True,timeout=25)
+            self.assertEqual(check.returncode, 0, check.stderr[-2000:])
             self.assertIn('<body>reader cases OK</body>', check.stdout[-300:], check.stdout[-300:])
