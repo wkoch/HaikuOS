@@ -37,6 +37,58 @@ const Reader = (() => {
         }
         return results;
     }
+    const field = (obj,k) => ['string','number'].includes(typeof obj?.[k]) ? clean(String(obj[k])) : '';
+    const isType = (data, type) => [data?.['@type']].flat().some(t =>
+        typeof t === 'string' && t.replace(/^https?:\/\/schema\.org\//,'') === type);
+
+    // JSON-LD may be the only useful information on an otherwise empty storefront.
+    // Never interpret its strings as markup or execute scripts to populate the list.
+    function catalogCards(entries, base, copy) {
+        let shown = 0;
+        for (const entry of entries) {
+            const item = entry.item || entry;
+            const name = field(item,'name') || field(entry,'name');
+            if (!name) continue;
+            const url = safeURL(field(item,'url') || field(entry,'url'),base);
+            const card = el('article', '', 'item');
+            const title = el('h3');
+            const label = el(url ? 'a' : 'span',name.slice(0,220));
+            if (url) label.setAttribute('href',url);
+            title.append(label);
+            card.append(title);
+            const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+            const price = field(offer,'price');
+            if (price) card.append(el('strong',clean(field(offer,'priceCurrency')+' '+price).slice(0,80)));
+            copy.append(card);
+            if (++shown === 40) break;
+        }
+        return shown;
+    }
+
+    function outline(copy, bar) {
+        const sections = copy.querySelectorAll('h2');
+        if (sections.length < 3) return;
+        const menu = el('details','','outline');
+        const links = el('nav');
+        const used = new Set(Array.from(copy.querySelectorAll('[id]'), n => n.id));
+        let sequence = 0;
+        for (const heading of sections) {
+            const label = clean(heading.textContent);
+            if (!label) continue;
+            if (!heading.id) {
+                do { heading.id = 'pb-section-'+(++sequence); } while (used.has(heading.id));
+            }
+            const link = el('a',label.slice(0,120));
+            link.setAttribute('href','#'+encodeURIComponent(heading.id));
+            links.append(link);
+            if (links.childElementCount >= 80) break;
+        }
+        if (links.childElementCount >= 3) {
+            menu.append(el('summary','Seções'),links);
+            bar.insertBefore(menu,bar.querySelector('.remember'));
+        }
+    }
+
     function render(html, address, mode) {
         const template = inert.createElement('template');
         template.innerHTML = html;
@@ -44,22 +96,25 @@ const Reader = (() => {
         const text = selector => clean(root.querySelector(selector)?.textContent);
         const meta = key => clean(root.querySelector('meta[property="'+key+'"],meta[name="'+key+'"]')?.content);
         const data = schemas(root);
-        const schema = type => data.find(d => [d['@type']].flat().includes(type));
-        const product = schema('Product');
+        const schema = type => data.find(d => isType(d,type));
+        const article = schema('NewsArticle') || schema('BlogPosting') || schema('Article');
+        const list = schema('ItemList')?.itemListElement;
+        const products = Array.isArray(list) ? list.slice(0,100).filter(e => isType(e?.item || e,'Product')) : [];
+        const product = products.length ? null : schema('Product');
         const base = safeURL(root.querySelector('base')?.getAttribute('href'),address) || address;
         const title = clean(typeof product?.name === 'string' ? product.name : '')
-            || text('main h1,article h1') || text('h1') || meta('og:title') || text('title');
+            || text('main h1,article h1') || text('h1') || field(article,'headline') || meta('og:title') || text('title');
         const headings = Array.from(root.querySelectorAll('h2,h3')).slice(0,30)
             .map(n => clean(n.textContent)).join(' ');
         const kind = (meta('og:type')+' '+(root.querySelector('[itemtype]')?.getAttribute('itemtype') || '')).toLowerCase();
         const items = root.querySelectorAll('.product_pod,.product-card,.product-item,[data-product-id],[itemtype$="/Product"]');
         const prices = root.querySelectorAll('[itemprop="price"],.price,.price_color,.product-price,[data-price]');
-        const catalog = items.length > 1 || (!product && prices.length > 1);
+        const catalog = products.length > 0 || items.length > 1 || (!product && prices.length > 1);
         const newsLinks = root.querySelectorAll('a[href*="/noticia/"],a[href*="/noticias/"],a[href*="/news/"]');
         const reference = /getting.started|tutorial|documentation|documentação/i.test(meta('article:section'))
             || root.querySelector('#mw-content-text,[itemtype$="/TechArticle"]') || schema('TechArticle');
         let theme = 'text';
-        if (product || /product/.test(kind) || meta('product:price:amount') || root.querySelector('[itemprop="price"]')
+        if (product || products.length || /product/.test(kind) || meta('product:price:amount') || root.querySelector('[itemprop="price"]')
             || (prices.length && (items.length || root.querySelector('.product_main,.product-detail,.product_page'))))
             theme = 'shop';
         else if (schema('NewsArticle') || /newsarticle/.test(kind)
@@ -72,14 +127,15 @@ const Reader = (() => {
             theme = 'blog';
         if (Object.hasOwn(themes, mode)) theme = mode;
         const offers = Array.isArray(product?.offers) ? product.offers[0] : product?.offers;
-        const field = (obj,k) => ['string','number'].includes(typeof obj?.[k]) ? clean(String(obj[k])) : '';
         const price = field(offers,'price') || meta('product:price:amount') ||
             clean(prices[0]?.getAttribute('content') || prices[0]?.getAttribute('data-price') || prices[0]?.textContent);
         const currency = field(offers,'priceCurrency') || meta('product:price:currency');
         const description = field(product,'description') || meta('description') || meta('og:description');
-        const byline = [meta('author') || text('[rel=author]'), meta('article:published_time')?.slice(0,10) || text('time')]
+        const author = Array.isArray(article?.author) ? article.author[0] : article?.author;
+        const byline = [meta('author') || text('[rel=author]') || field(author,'name'),
+            (meta('article:published_time') || field(article,'datePublished')).slice(0,10) || text('time')]
             .filter(Boolean).join('   ·   ');
-        root.querySelectorAll('title,script,style,noscript,template,link,meta,iframe,object,embed,canvas,svg,nav,footer,aside,form,button,input,textarea,select,[hidden],[aria-hidden="true"],[role=navigation],[role=banner],[role=dialog],.advertisement,.cookie-banner').forEach(n=>n.remove());
+        root.querySelectorAll('title,script,style,noscript,template,link,meta,iframe,object,embed,canvas,svg,nav,footer,aside,form,button,input,textarea,select,[hidden],[aria-hidden="true"],[role=navigation],[role=banner],[role=dialog],.advertisement,.cookie-banner,.mw-editsection,.navbox,.mw-cite-backlink').forEach(n=>n.remove());
         const main = root.querySelector('main,[role=main]') || root.querySelector('#content,#content_inner,#main,#main-front') || root;
         const articles = main.querySelectorAll('article');
         const collection = catalog && articles.length > 1 && articles[0].closest('ul,ol');
@@ -102,13 +158,20 @@ const Reader = (() => {
         if (byline && articles.length <= 1 && !catalog) page.append(el('div',byline.slice(0,240),'byline'));
         if (theme === 'shop' && price && !catalog) page.append(el('div',clean(currency+' '+price).slice(0,80),'price'));
         const copy = el(['ul','ol'].includes(source.localName) ? source.localName : 'section');
-        let count = 0, pictures = 0, partial = false;
-        const allowed = new Set('p h2 h3 h4 ul ol li blockquote pre code em strong b i a br hr figure figcaption time table thead tbody tr th td dl dt dd'.split(' '));
+        let count = 0, visited = 0, pictures = 0, partial = false;
+        const ids = new Set([body.id]);
+        const allowed = new Set('p h2 h3 h4 ul ol li blockquote pre code em strong b i a br hr sup sub figure figcaption time table thead tbody tr th td dl dt dd'.split(' '));
         function walk(node, parent, depth) {
-            if (++count > 14000) return;
+            // Count retained nodes separately so decorative wrappers do not
+            // consume the output budget on long articles.
+            if (++visited > 42000 || count >= 14000) { partial = true; return; }
             if (depth > 55) { partial = true; return; }
             if (node.nodeType === 3) {
-                if (clean(node.data) || parent.childNodes.length) parent.append(node.data);
+                if (clean(node.data) || (parent.lastChild && (parent.closest('pre') ||
+                    !/^(div|p|article|li|ul|ol|h[1-4]|tr|td|th|figure|table)$/.test(parent.lastChild.localName)))) {
+                    parent.append(node.data);
+                    ++count;
+                }
                 return;
             }
             if (node.nodeType !== 1 && node !== source) return;
@@ -128,14 +191,18 @@ const Reader = (() => {
                 img.setAttribute('src',src);
                 parent.append(img);
                 ++pictures;
+                ++count;
                 return;
             }
             let dest = parent;
             if (node !== source && (allowed.has(name) || name === 'h1' || name === 'article' || name === 'div')) {
                 const tag = name === 'h1' ? 'h2' : name;
                 dest = el(tag);
-                if (/^h[2-4]$/.test(tag) && node.id && node.id.length <= 160 && node.id !== body.id)
+                ++count;
+                if (/^(h[2-4]|li|sup|p|div)$/.test(tag) && node.id && node.id.length <= 160 && !ids.has(node.id)) {
                     dest.id = node.id;
+                    ids.add(node.id);
+                }
                 if (tag === 'a') {
                     const url = safeURL(node.getAttribute('href'),base);
                     if (url) dest.setAttribute('href',url);
@@ -144,19 +211,40 @@ const Reader = (() => {
                 parent.append(dest);
             }
             for (const child of node.childNodes) {
-                if (count > 14000) break;
+                if (count >= 14000 || visited >= 42000) { partial = true; break; }
                 walk(child,dest,depth+1);
             }
         }
         walk(source,copy,0);
-        const contents = clean(copy.textContent);
+        let contents = clean(copy.textContent);
+        if (products.length && !items.length && !prices.length && contents.length < 140) {
+            const cards = el('section');
+            const shown = catalogCards(products,base,cards);
+            if (shown) {
+                copy.replaceChildren(...cards.children);
+                if (shown < products.length || list.length > 100) partial = true;
+                contents = clean(copy.textContent);
+            }
+        }
+        if (contents.length < 100 && (article?.isAccessibleForFree === true
+            || field(article,'isAccessibleForFree').toLowerCase() === 'true')
+            && typeof article.articleBody === 'string' && article.articleBody.length > contents.length) {
+            const lines = article.articleBody.split(/\r?\n+/,301);
+            copy.replaceChildren();
+            for (const line of lines.slice(0,300)) {
+                if (clean(line)) copy.append(el('p',clean(line)));
+            }
+            if (lines.length > 300) partial = true;
+            contents = clean(copy.textContent);
+        }
+        if (theme !== 'shop') outline(copy,bar);
         if (description && contents.length < 140 && !contents.includes(description))
             page.append(el('p',description.slice(0,1500),'summary'));
-        if (contents.length < 40 && !description && !price) {
+        if (contents.length < 40 && !description && !price && !copy.querySelector('.item')) {
             page.append(el('p','Pouco conteúdo no HTML. Abra o original para carregar os recursos interativos.','notice'));
         }
         page.append(copy);
-        if (partial || count > 14000) page.append(el('p','Prévia parcial. Abra o original para continuar.','notice'));
+        if (partial) page.append(el('p','Prévia parcial. Abra o original para continuar.','notice'));
         body.append(bar,page);
         // Serialize inert, newly created elements only. No event attributes,
         // application data, executable script, original CSS or embedded forms.

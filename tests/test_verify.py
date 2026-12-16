@@ -35,13 +35,13 @@ class BootResults(unittest.TestCase):
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         text = ('firefox normal webgl h264 vp9 av1 OK\n'
-                'firefox reader original OK\nfirefox reader saved OK\n'
+                'firefox reader idle OK\nfirefox reader original OK\nfirefox reader saved OK\n'
                 'firefox normal motion OK\n'
                 'firefox normal texture OK\n'
                 'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
                 + text)
         verify.check_status(text, 'nvme', True)
-        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu memory', 'texture OK', 'motion OK', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
+        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
         usb = text.replace('/nvme/', '/usb/').replace('32768', '16384')

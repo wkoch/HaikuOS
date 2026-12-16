@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Leitura ProBook",
   "description": "Apresenta o conteúdo HTML em uma página local e permite voltar ao site original.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "browser_specific_settings": {"gecko": {"id": "leitura@probook.local", "strict_min_version": "128.0"}},
   "permissions": ["webRequest", "webRequestBlocking", "storage", "http://*/*", "https://*/*"],
   "background": {"scripts": ["extract.js", "background.js"]},

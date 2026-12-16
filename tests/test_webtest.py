@@ -1,12 +1,22 @@
 import unittest
 
-from tools.webtest import load_percent, check_video, check_texture, check_motion
+from tools.webtest import reader_idle, load_percent, check_video, check_texture, check_motion
 
 
 class GuestMeter(unittest.TestCase):
     def test_average_across_virtual_cores(self):
         self.assertEqual(load_percent((1, 44, 2), (101, 94, 2)), 25)
         self.assertEqual(load_percent((1, 44, 4), (101, 444, 4)), 100)
+
+    def test_reader_sample(self):
+        start, end = (1, 5, 2), (4000001, 800005, 2)
+        self.assertEqual(reader_idle(start, end, ['/']), 10)
+        for requests in ([], ['/', '/'], ['/', '/site.css'], ['/', '/probe.webm']):
+            with self.assertRaises(RuntimeError):
+                reader_idle(start, end, requests)
+        for elapsed in (100, 9000000):
+            with self.assertRaises(RuntimeError):
+                reader_idle(start, (elapsed, 10, 2), ['/'])
 
     def test_css_motion(self):
         normal = dict(reduced=False, animations=18, ms=4000)

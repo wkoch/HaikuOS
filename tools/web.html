@@ -22,6 +22,10 @@ canvas { display: block; margin-top: 22px; border-radius: 8px }
 <h2>Da janela do vagão</h2>
 <p>Até Morretes, o caminho acompanha os rios. Entre um túnel e outro, a luz muda de repente e a mata quase toca o vidro.</p>
 <blockquote>Na volta, escolhi de novo o lugar junto à janela.</blockquote>
+<h2>Na estação</h2>
+<p>O relógio marcava meio-dia. Uma placa de madeira indicava o caminho para o rio.</p>
+<h2>O retorno</h2>
+<p>A neblina já tinha passado quando o trem começou a subir a serra.</p>
 <p><a href="/remember">Continuar a leitura</a></p>
 </article>
 <video src="/probe.webm" muted playsinline preload="auto"></video>
@@ -150,9 +154,12 @@ async function motionTest() {
         card.append(document.createElement('div'), document.createElement('div'));
         grid.append(card);
     }
-    canvas.before(grid);
+    // Keep the same article visible while measuring the original page.
+    const story = document.querySelector('#story');
+    story.style.display = 'block';
+    story.after(grid);
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-    await delay(500);
+    await delay(3000);
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const animations = grid.getAnimations({subtree:true}).length;
     await fetch('/start');
@@ -161,6 +168,7 @@ async function motionTest() {
     const ms = Math.round(performance.now()-start);
     await fetch('/motion', {method:'POST', body:JSON.stringify({reduced, animations, ms})});
     grid.remove();
+    story.style.display = '';
 }
 
 async function test() {

@@ -4,17 +4,17 @@ Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/sho
 
 **Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A [versão 0.7.0](docs/hardware.md#alterações-da-versão-070) ajusta as filas do controlador I²C e permite gravar e ouvir um trecho no painel. A [versão 0.8.0](docs/hardware.md#alterações-da-versão-080) acompanha o dedo quando a ordem dos contatos muda. As duas mudanças ainda aguardam confirmação no HP. Mantenha o Linux até validar o hardware e a restauração do backup.
 
-## Navegação na versão 0.12.0
+## Navegação na versão 0.13.0
 
-Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O menu da extensão permite salvar o tema ou o original para aquele endereço de site. A versão 0.12.0 remove o perfil Eco. O Firefox conserva a frequência de animação padrão.
+Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O menu da extensão permite salvar o tema ou o original para aquele endereço de site. Em textos com pelo menos três subtítulos de segundo nível, use **Seções** para ir direto ao trecho desejado. O Firefox conserva a frequência de animação padrão.
 
-O driver experimental consulta a [capacidade de vídeo](docs/graficos.md#capacidade-de-vídeo) e prepara uma cópia de teste no kernel. A aceleração da Radeon e a decodificação por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
+O driver experimental consulta a [capacidade de vídeo](docs/graficos.md#capacidade-de-vídeo) e prepara no kernel uma cópia de teste seguida de uma atualização de duas regiões. A aceleração da Radeon e a decodificação por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.12.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.13.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 

@@ -29,6 +29,30 @@ try {
     sample('<main><div id="mw-content-text">'+headlines+'</div></main>', 'text');
     const guide = sample('<meta property="article:section" content="getting-started"><article><h2 id="top">A</h2><a href="#top">Topo</a></article>', 'text');
     check(guide.querySelector('#top') && guide.querySelector('a').hash === '#top', 'anchor');
+    const jsonLD = value => '<script type="application/ld+json">'+JSON.stringify(value)+'<\/script>';
+    const article = {'@type':'https://schema.org/NewsArticle',headline:'Edição de domingo',
+        author:{name:'Vera'},datePublished:'2026-01-01',isAccessibleForFree:true,
+        articleBody:'Primeiro parágrafo com <b>texto literal</b>.\nUma segunda linha de notícia.'};
+    const paper = sample(jsonLD(article),'news');
+    check(paper.title === article.headline && paper.querySelector('.byline').textContent.includes('Vera')
+        && paper.querySelectorAll('section p').length === 2 && !paper.querySelector('b'), 'article metadata');
+    for (const value of [false, 'False', undefined]) {
+        const restricted = sample(jsonLD({...article,isAccessibleForFree:value}),'news');
+        check(!restricted.body.textContent.includes('Primeiro parágrafo'), 'missing or restricted access');
+    }
+    const product = {'@type':'Product',name:'Livro',url:'livros',offers:{price:9,priceCurrency:'BRL'}};
+    const offers = sample(jsonLD({'@type':'ItemList',itemListElement:[
+        {'@type':'ListItem',item:product}, {...product,name:'<img>',url:'javascript:void(0)'}]}),'shop');
+    check(offers.querySelectorAll('.item').length === 2 && offers.querySelectorAll('a').length === 1
+        && offers.querySelector('a').href === 'https://example.org/posts/livros'
+        && !offers.querySelector('img') && offers.body.textContent.includes('BRL 9'), 'structured catalog');
+    const long = sample('<main><h2 id="pb-section-1">Início</h2><h2>Meio</h2>'
+        + '<span></span>'.repeat(14500) + '<h2 id="pb-section-1">Fim</h2></main>','text');
+    const links = [...long.querySelectorAll('.outline a')];
+    check(links.length === 3 && links.every(a=>long.getElementById(a.hash.slice(1)).textContent === a.textContent)
+        && !long.querySelector('.notice')?.textContent.includes('parcial'), 'long document outline');
+    const huge = sample('<p>texto</p>'.repeat(8000), 'text');
+    check(huge.querySelector('.notice').textContent.includes('parcial'), 'bounded output');
     const inert = sample('<title>App</title><script>throw 1<\/script><link rel=stylesheet><style>x{}<\/style><svg onload="1"></svg><iframe></iframe><a href="javascript:alert(1)" onclick="1">test</a>','text');
     check(!inert.querySelector('a[href]') && inert.querySelector('.notice'), 'script-only fallback');
     document.body.textContent = 'reader cases OK';

@@ -23,7 +23,7 @@ class Ring {
 
     bool Overlaps(const Surface& s) const
     {
-        // Fits validates the surface ends before this calculation.
+        // The caller validates both surfaces before using the result.
         return (s.gpu < fBase+kBytes && fBase < s.gpu+s.bytes)
             || (s.gpu < fFence+4 && fFence < s.gpu+s.bytes);
     }
@@ -53,21 +53,43 @@ public:
     uint32_t Copy(const Surface& src, uint32_t sx, uint32_t sy,
         const Surface& dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h)
     {
-        if ((fBase & 4095) || fBase > kLimit-kBytes || (fFence & 3)
+        const BlitRect r{sx, sy, dx, dy, w, h};
+        return Batch(src, dst, &r, 1);
+    }
+
+    // All rectangles belong to one frame, with one fence. The caller owns
+    // the stable, kernel-local list throughout both passes. No user buffers.
+    uint32_t Batch(const Surface& src, const Surface& dst, const BlitRect* rects, size_t count)
+    {
+        if (!rects || !count || (fBase & 4095) || fBase > kLimit-kBytes || (fFence & 3)
             || fFence > kLimit-4 || (fFence >= fBase && fFence < fBase+kBytes)
-            || fSent == UINT32_MAX || !src.Fits(sx, sy, w, h)
-            || !dst.Fits(dx, dy, w, h) || Overlaps(src) || Overlaps(dst))
+            || fSent == UINT32_MAX)
             return 0;
         // Leave an empty slot and round down to a complete aligned batch.
         const size_t available = (Count-1-(fWrite-fRead)) / kAlign * kAlign;
         if (available < kAlign || fWrite > UINT64_MAX/4-available)
             return 0;
+        size_t remaining = available-4;
+        if (count > remaining/7)
+            return 0;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t words = Detail::Words(src, dst, rects[i], remaining);
+            if (!words)
+                return 0;
+            remaining -= words;
+        }
+        if (Overlaps(src) || Overlaps(dst))
+            return 0;
         const auto put = [this](size_t i, uint32_t word) {
             fWords[(fWrite+i) & (Count-1)] = word;
         };
-        size_t n = Detail::Encode(src, sx, sy, dst, dx, dy, w, h, available-4, put);
-        if (!n)
-            return 0;
+        size_t n = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const auto& r = rects[i];
+            const size_t begin = n;
+            n += Detail::Encode(src, r.sx, r.sy, dst, r.dx, r.dy, r.w, r.h, available-4-n,
+                [&](size_t offset, uint32_t value) { put(begin+offset, value); });
+        }
         put(n++, 5); // FENCE, 32-bit writeback polled by the consumer
         put(n++, uint32_t(fFence));
         put(n++, uint32_t(fFence >> 32));

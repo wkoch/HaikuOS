@@ -47,6 +47,14 @@ def load_percent(start, end):
 
 
 
+def reader_idle(start, end, requests):
+    # All counters are in microseconds. Exclude samples spanning a reload,
+    # a site asset fetch, or a launch that ran the original document first.
+    if requests != ['/'] or not 3_900_000 <= end[0]-start[0] <= 6_000_000:
+        raise RuntimeError('Reader sample overlapped another request or stalled')
+    return load_percent(start, end)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -90,6 +98,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        if self.path == '/' and self.server.requests == ['/']:
+            # Complete the HTTP/1.0 response before waiting, otherwise Firefox
+            # may still be waiting for EOF while we measure a blank tab.
+            self.wfile.flush()
+            self.connection.shutdown(1)
+            time.sleep(3)
+            before = cpu()
+            time.sleep(4)
+            after = cpu()
+            self.server.idle = reader_idle(before, after, self.server.requests.copy())
+            print(f'reader idle ms={(after[0]-before[0])/1000:.0f} vm_cpu={self.server.idle:.1f}%', flush=True)
 
     def do_POST(self):
         if self.path not in ('/result', '/video', '/motion') or not 1 <= int(self.headers['Content-Length']) <= 1024:
@@ -99,6 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         result = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path == '/motion':
             load = load_percent(self.server.started, self.server.end)
+            self.server.motion_load = load
             self.server.motion = result
             print(f"motion reduced={result['reduced']} "
                   f"animations={result['animations']} ms={result['ms']} vm_cpu={load:.1f}%", flush=True)
@@ -125,6 +145,7 @@ def run():
         server.started = None
         server.video = {}
         server.motion = None
+        server.idle = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = 'http://127.0.0.1:%d/' % server.server_port
@@ -157,6 +178,10 @@ def run():
                     raise RuntimeError('WebGL pixel readback failed')
                 check_motion(server.motion)
                 print('firefox normal motion OK', flush=True)
+                if server.idle is None:
+                    raise RuntimeError('No stationary reader measurement')
+                print(f'firefox reader idle_delta_pp={server.motion_load-server.idle:.1f}', flush=True)
+                print('firefox reader idle OK', flush=True)
                 check_texture(result.get('texture'))
                 print('firefox normal texture OK', flush=True)
                 check_video(server.video)

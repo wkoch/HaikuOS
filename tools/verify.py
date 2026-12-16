@@ -46,7 +46,7 @@ def check_status(text, bus, experimental):
             or (experimental and bus == 'nvme' and not
                 ({f'firefox normal {checks} OK'
                   for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture', 'motion')}
-                 | {'firefox reader original OK', 'firefox reader saved OK'}) <= set(lines))
+                 | {'firefox reader idle OK', 'firefox reader original OK', 'firefox reader saved OK'}) <= set(lines))
             or (experimental and 'keyboard Ação' not in lines)
             or (experimental and bus == 'usb' and not {'hda flat sent', 'panel history OK'} <= set(lines))):
         raise RuntimeError(f'Teste incompleto para {variant} em {bus}: {text}')
@@ -81,7 +81,8 @@ def reader_test(monitor, work, results, label, vm):
                         x -= 100
                     else:
                         x += 48
-                    time.sleep(.8)
+                    # The guest samples the stationary article before this click.
+                    time.sleep(9 if step == 'blog' else .8)
                     media.tap(execute,x,y+17,width,height)
                     # Leave the button so :hover cannot darken the next page.
                     execute('input-send-event', events=[

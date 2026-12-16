@@ -63,7 +63,7 @@ static void Copy(size_t span)
     MemoryCheck check{};
     assert(stage->Prepare(ranges.data(), ranges.size(), check));
     assert(check.mappedPages == 34 && check.physicalRuns == ranges.size());
-    assert(check.commandBytes == 1024 && check.copyBytes == 65536);
+    assert(check.commandBytes == 2048 && check.copyBytes == 67584);
     auto& s = *stage;
     auto resolve = [&](uint64_t address, bool write) {
         assert(address >= Stage::kBase);
@@ -90,6 +90,23 @@ static void Copy(size_t span)
     memcpy(resolve(addr(8), true), words+10, 4);
     assert(s.encoder.Observe(sizeof(words), s.completion[0]) && s.encoder.Complete(1));
     for (size_t i = 11; i < 256; ++i)
+        assert(words[i] == 0);
+    // Mutate the whole source. Only the two corner tiles should change.
+    memset(s.source, 0xe3, sizeof(s.source));
+    memcpy(words, resolve(Stage::kRing+1024, false), sizeof(words));
+    for (int i = 0; i < 224; i += 7) {
+        assert(words[i] == 1 && words[i+1] == 63 && !words[i+2]);
+        memcpy(resolve(addr(i+5), true), resolve(addr(i+3), false), 64);
+    }
+    for (size_t i = 0; i < sizeof(s.source); ++i) {
+        unsigned x = i/4 % 128, y = i/512;
+        bool tile = (x < 16 && y < 16) || (x >= 112 && y >= 112);
+        assert(s.destination[i] == (tile ? 0xe3 : uint8_t(i ^ (i >> 8) ^ 0x55)));
+    }
+    assert(words[224] == 5 && words[227] == 2 && !s.encoder.Complete(2));
+    memcpy(resolve(addr(225), true), words+227, 4);
+    assert(s.encoder.Observe(2048, s.completion[0]) && s.encoder.Complete(2));
+    for (size_t i = 228; i < 256; ++i)
         assert(words[i] == 0);
     assert(!s.Prepare(ranges.data(), ranges.size(), check));
     assert(!check.mappedPages && !check.commandBytes);

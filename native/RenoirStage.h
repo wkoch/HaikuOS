@@ -64,7 +64,25 @@ struct Stage {
                 || table.Translate(to-kBase+offset, true) != pages[3+kPages+i])
                 return false;
         }
-        result = {kMapped, uint32_t(count), uint32_t(encoder.WriteBytes()), sizeof(source)};
+        // Two disjoint 16x16 changes, with one fence for the entire update.
+        const SDMA::BlitRect changes[] = {{0,0,0,0,16,16}, {112,112,112,112,16,16}};
+        const auto next = encoder.Batch(src, dst, changes, 2);
+        if (next != ticket+1 || encoder.WriteBytes() != 2048)
+            return false;
+        for (uint32_t i = 256; i < 512; ++i)
+            stream[i] = encoder.Word(i);
+        for (uint32_t i = 0; i < 32; ++i) {
+            const uint32_t* packet = stream+256+7*i;
+            const uint32_t offset = i < 16 ? i*512 : (i+96)*512+112*4;
+            if (packet[0] != 1 || packet[1] != 63 || packet[2]
+                || (packet[3] | (uint64_t(packet[4]) << 32)) != kSrc+offset
+                || (packet[5] | (uint64_t(packet[6]) << 32)) != kDst+offset)
+                return false;
+        }
+        if (stream[480] != 5 || stream[481] != uint32_t(kFence)
+            || stream[482] != uint32_t(kFence >> 32) || stream[483] != next)
+            return false;
+        result = {kMapped, uint32_t(count), uint32_t(encoder.WriteBytes()), sizeof(source)+2048};
         return true;
     }
 };

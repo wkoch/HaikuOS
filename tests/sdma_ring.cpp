@@ -79,8 +79,42 @@ static void Reject()
     assert(!ring.WriteBytes());
 }
 
+static void Frame()
+{
+    Ring<1024> ring(base, fence);
+    // One malformed last rectangle must not leave any partial packets.
+    BlitRect r[] = {{0,0,0,0,1920,1080}, {17,10,1908,1064,16,16}};
+    assert(!ring.Batch(back, front, r, 2));
+    assert(!ring.Batch(back, front, nullptr, 1));
+    assert(!ring.Batch(back, front, r, 0));
+    assert(!ring.Batch(back, front, r, SIZE_MAX));
+    r[1].dx = 1904;
+    r[1].dy = 0;
+    r[1].h = 109;
+    assert(!ring.Batch(back, front, r, 2)); // exceeds reservation
+    for (int i = 0; i < 1024; ++i)
+        assert(ring.Word(i) == 0);
+    r[1].h = 16;
+    for (unsigned i = 1; i <= 512; ++i) {
+        auto start = ring.WriteBytes()/4;
+        assert(ring.Batch(back, front, r, 2) == i);
+        assert(ring.WriteBytes() == start*4+1024);
+        assert(ring.Word(start) == 1 && ring.Word(start+7) == 1);
+        assert(ring.Word(start+1)+1 + ring.Word(start+8)+1 == pitch*1080);
+        for (int j = 0; j < 16; ++j) {
+            auto at = start+14+7*j;
+            assert(ring.Word(at) == 1 && ring.Word(at+1) == 63);
+            assert(ring.Word(at+3) == uint32_t(back.At(17,10+j)));
+            assert(ring.Word(at+5) == uint32_t(front.At(1904,j)));
+        }
+        assert(ring.Word(start+126) == 5 && ring.Word(start+129) == i);
+        assert(ring.Observe(ring.WriteBytes(), i));
+    }
+}
+
 int main()
 {
+    Frame();
     Saturate();
     Reject();
     Ring<16384> ring(base, fence);

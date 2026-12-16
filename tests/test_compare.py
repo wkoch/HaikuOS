@@ -19,6 +19,9 @@ class Comparison(unittest.TestCase):
 
     def test_gpu_preparation(self):
         record = 'gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0'
+        batch = record.replace('commands=1024 copy=65536', 'commands=2048 copy=67584')
+        self.assertIn('duas regiões', next(gpu_status(batch)))
+        self.assertFalse(list(gpu_status(batch.replace('67584','65536'))))
         report = ('gpu_pci 1002:1636 revision=198 mem=1 master=1\n'
                   'gpu_boot width=1920 height=1080 stride=7680 in_bar0=1\n'
                   'gpu_renderer llvmpipe (LLVM)\ngpu_gl_pixel ok\n' + record)

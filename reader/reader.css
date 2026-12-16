@@ -47,3 +47,20 @@
     #pb-leitura-v1 .host {flex-basis:55%}
     #pb-leitura-v1 button {flex:1;padding:10px}
 }
+#pb-leitura-v1 .outline {position:relative}
+#pb-leitura-v1 .outline summary {color:var(--accent);font-weight:650;padding:12px;cursor:pointer}
+#pb-leitura-v1 .outline nav {
+    position:absolute;right:0;top:100%;background:white;padding:8px;border:1px solid #dce2df;
+    width:min(350px,80vw);border-radius:10px;box-shadow:0 8px 28px #112b3621;
+    max-height:60vh;overflow-y:auto;overscroll-behavior:contain
+}
+#pb-leitura-v1 .outline nav a {display:block;padding:12px 14px;border-radius:6px;text-decoration:none}
+#pb-leitura-v1 .outline nav a:is(:hover,:focus-visible) {background:#eef3f1;text-decoration:underline}
+#pb-leitura-v1 :is(sup,li,p,div)[id] {scroll-margin-top:140px}
+#pb-leitura-v1 .item {content-visibility:auto;contain-intrinsic-size:auto 190px}
+@media(max-width:850px) {
+    #pb-leitura-v1 > header:has(.outline) {flex-wrap:wrap;gap:6px}
+    #pb-leitura-v1 > header:has(.outline) .host {flex-basis:35%}
+    #pb-leitura-v1 > header:has(.outline) button {flex:1;padding:10px}
+    #pb-leitura-v1 .outline nav {position:fixed;top:64px;right:5vw;width:85vw}
+}

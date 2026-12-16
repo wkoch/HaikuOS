@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.12.0
+# Vídeo e navegação no ProBook 0.13.0
 
 ## Firefox no Haiku
 
@@ -14,15 +14,30 @@ A etapa final mede quatro segundos de animação em Canvas e registra os interva
 
 O [servidor](../tools/webtest.py) escuta apenas na interface de loopback da VM isolada, com dois processadores virtuais, 4 GiB de RAM e KVM. A medição de CPU usa a diferença do tempo ativo dos dois processadores dividida pelo tempo decorrido e pela quantidade de processadores. Inclui o Haiku e todos os programas da VM. As medições não determinam a temperatura, a autonomia ou a ocupação da Radeon no HP.
 
-### Uma execução da versão 0.12.0
+### CPU com o artigo parado
 
-Em QEMU com KVM, o Firefox registrou 241 chamadas de animação em 4,01 s, cerca de 60,1 chamadas por segundo. O percentil 95 do intervalo foi 17,10 ms e o maior intervalo foi 17,14 ms. A CPU média da VM durante o Canvas foi 22,0%. O OpenGL do sistema identificou `llvmpipe`. A fila experimental da GPU registrou `submitted=0`.
+A [página de teste](../tools/web.html) apresenta o mesmo artigo em duas situações. Em leitura, o servidor entrega o HTML, espera três segundos e mede a CPU por quatro segundos. O teste interrompe a medição se detectar outro pedido do artigo, do CSS ou do vídeo nesse intervalo. O monitor da VM só clica em **Abrir original** nove segundos depois de reconhecer o botão na tela.
+
+No original, após as amostras de vídeo, o artigo aparece com nove cartões de carregamento, cada um com duas animações CSS. A medição começa três segundos depois e também dura quatro segundos. O teste confere as 18 animações e registra a diferença de uso de CPU em pontos percentuais. A diferença usa os valores anteriores ao arredondamento. Nenhum limite de CPU decide a aprovação.
+
+O cenário mede o custo de manter uma página animada aberta. A página é sintética e as medições ocorrem em momentos diferentes. Um site estático pode apresentar pouca ou nenhuma diferença. A amostra exclui a maior parte do carregamento e não mede rolagem, temperatura nem consumo elétrico.
+
+| Execução em QEMU | CPU da VM em leitura | CPU da VM no original com 18 animações |
+| --- | ---: | ---: |
+| Verificação das duas imagens | 2,4% | 16,0% |
+| Repetição apenas com a imagem experimental em NVMe | 3,0% | 15,2% |
+
+Na segunda execução, depois da amostra em leitura, o ponteiro virtual abriu **Seções** e escolheu o primeiro subtítulo. O Firefox rolou até ele sem outro pedido do artigo. Só depois a automação acionou **Abrir original**.
+
+### Vídeo e Canvas na primeira execução da versão 0.13.0
+
+Em QEMU com KVM, o Firefox registrou 241 chamadas de animação em 4,01 s, cerca de 60,1 chamadas por segundo. O percentil 95 do intervalo foi 17,10 ms e o maior intervalo foi 17,20 ms. A CPU média da VM durante o Canvas foi 22,5%. O OpenGL do sistema identificou `llvmpipe`. A fila experimental da GPU registrou `submitted=0`.
 
 | Vídeo sintético | Quadros informados | Descartados | CPU média da VM |
 | --- | ---: | ---: | ---: |
-| H.264 | 300 | 0 | 27,5% |
-| VP9 | 300 | 0 | 26,6% |
-| AV1 | 300 | 0 | 28,2% |
+| H.264 | 300 | 0 | 27,0% |
+| VP9 | 300 | 0 | 26,7% |
+| AV1 | 300 | 0 | 28,9% |
 
 Os resultados variam com a carga e a CPU do host. São amostras curtas de um sistema virtual. Para comparar execuções, consulte as linhas `video`, `firefox result` e `firefox normal fps` em `out/checks/probook-i2c-nvme.txt`.
 
@@ -53,13 +68,15 @@ Desde a versão 0.10.0, o Haiku executa uma preparação local ao carregar o [dr
 
 A [tabela de endereços GART](../native/RenoirGart.h) usa entradas de 64 bits e páginas de 4 KiB. O formato segue os [campos da AMD](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_vm.h#L57-L101), a [máscara de endereço](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_gmc.c#L155-L170) e o [tipo de memória UC em GFX9](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c#L1772-L1778). A tabela de teste deixa o bit de execução desligado e só permite escrita no destino e na confirmação. Entre os blocos há entradas inválidas. A rotina rejeita sobreposição, endereços desalinhados e intervalos fora de 48 bits.
 
-O [teste do kernel](../native/RenoirStage.h) monta o comando SDMA para uma superfície de 128 × 128 pixels, confere as traduções das páginas e libera a área. Em uma rodada no QEMU, o mapa da área de teste tinha 35 trechos no boot USB e 34 no NVMe. A quantidade pode variar. O relatório expõe apenas contagens e tamanhos.
+O [teste do kernel](../native/RenoirStage.h) prepara uma cópia de 128 × 128 pixels e uma atualização de dois quadrados de 16 × 16 em cantos opostos. A atualização parcial representa 2.048 bytes de pixels. A cópia inicial representa 65.536 bytes. O kernel confere os pacotes e as traduções das páginas e libera a área. O número de trechos físicos varia. O relatório mostra apenas contagens e tamanhos.
+
+A [fila SDMA](../native/SdmaRing.h) reserva espaço para o lote inteiro antes de escrever o primeiro pacote. Os dois quadrados compartilham uma confirmação. Com o alinhamento de 1 KiB deste teste, o lote ocupa 1 KiB de comandos. Separados, os dois quadrados ocupariam 2 KiB. A soma dos comandos da cópia inicial e do lote ocupa 2 KiB.
 
 ```text
-gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0
+gpu_staging pages=34 runs=35 commands=2048 copy=67584 submitted=0
 ```
 
-Em Linux, um [consumidor simulado](../tests/gart.cpp) lê os mesmos pacotes, faz a cópia página a página, compara todos os bytes e devolve a confirmação em 35 configurações de memória. Esse consumidor só existe nos testes do host.
+Em Linux, um [consumidor simulado](../tests/gart.cpp) lê os mesmos pacotes, faz a cópia página a página, compara todos os bytes e devolve a confirmação em 35 configurações de memória. O simulador muda toda a origem após a primeira cópia e exige que só os dois quadrados mudem no destino. O [teste da fila](../tests/sdma_ring.cpp) também combina uma cópia Full HD e uma região menor, recusa um lote com o último retângulo inválido e verifica esgotamento de espaço. Esse consumidor só existe nos testes do host.
 
 **Limite atual.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
 

@@ -34,7 +34,7 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     if grep -q '^boot /dev/disk/nvme/' status.txt; then size=32768; fi
     grep -qx "gpu_memory capacity_kib=$size visible_kib=$size" report.txt
     echo "gpu memory $size OK"
-    grep -Eq '^gpu_staging pages=34 runs=([1-9]|[12][0-9]|3[0-5]) commands=1024 copy=65536 submitted=0$' report.txt
+    grep -Eq '^gpu_staging pages=34 runs=([1-9]|[12][0-9]|3[0-5]) commands=2048 copy=67584 submitted=0$' report.txt
     echo 'gpu staging OK'
     if ! grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then
         echo "Controlador I2C experimental ausente"

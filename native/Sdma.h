@@ -28,7 +28,25 @@ struct Surface {
     }
 };
 
+struct BlitRect {
+    uint32_t sx, sy, dx, dy, w, h;
+};
+
 namespace Detail {
+constexpr uint32_t kMaxBytes = 1 << 22;
+
+// Compute the exact reservation without visiting individual rows.
+inline size_t Words(const Surface& src, const Surface& dst, const BlitRect& r, size_t capacity)
+{
+    if (!src.Fits(r.sx, r.sy, r.w, r.h) || !dst.Fits(r.dx, r.dy, r.w, r.h)
+        || (src.gpu < dst.gpu+dst.bytes && dst.gpu < src.gpu+src.bytes))
+        return 0;
+    const bool contiguous = src.pitch == r.w*4 && dst.pitch == r.w*4;
+    const uint64_t length = uint64_t(r.w)*4*(contiguous ? r.h : 1);
+    const uint64_t packets = ((length+kMaxBytes-1) / kMaxBytes) * (contiguous ? 1 : r.h);
+    return packets <= capacity/7 ? size_t(packets*7) : 0;
+}
+
 // All checks precede the first emit so a failed reservation cannot
 // partially modify either the linear stream or the circular buffer.
 template<class Emit>
@@ -36,16 +54,11 @@ inline size_t Encode(const Surface& src, uint32_t sx, uint32_t sy,
     const Surface& dst, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h,
     size_t capacity, Emit emit)
 {
-    if (!src.Fits(sx, sy, w, h) || !dst.Fits(dx, dy, w, h)
-        || (src.gpu < dst.gpu+dst.bytes && dst.gpu < src.gpu+src.bytes))
+    if (!Words(src, dst, {sx, sy, dx, dy, w, h}, capacity))
         return 0;
-    constexpr uint32_t kMaxBytes = 1 << 22;
     const bool contiguous = src.pitch == w*4 && dst.pitch == w*4;
     const uint64_t length = uint64_t(w)*4*(contiguous ? h : 1);
     const uint32_t rows = contiguous ? 1 : h;
-    const uint64_t packets = ((length+kMaxBytes-1) / kMaxBytes) * rows;
-    if (packets > capacity / 7)
-        return 0;
     size_t used = 0;
     for (uint32_t row = 0; row < rows; ++row) {
         uint64_t from = src.At(sx, sy+row);
