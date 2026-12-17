@@ -9,7 +9,7 @@ ProBookRxFailed(addr_t regs)
 }
 
 static uint32
-ProBookWaitForRx(pch_i2c_sim_info* bus)
+ProBookWaitForRx(pch_i2c_sim_info* bus, bigtime_t deadline, bigtime_t& interval)
 {
     const addr_t mask = bus->registers + PCH_IC_INTR_MASK;
     const addr_t level = bus->registers + PCH_IC_RXFLR;
@@ -20,7 +20,6 @@ ProBookWaitForRx(pch_i2c_sim_info* bus)
     if (bytes != 0)
         return bytes;
 
-    const bigtime_t deadline = system_time() + 500000;
     ConditionVariable condition;
     condition.Publish(&bus->readwait, "pch_i2c");
     while (bytes == 0) {
@@ -30,8 +29,13 @@ ProBookWaitForRx(pch_i2c_sim_info* bus)
         bytes = read32(level);
         const bigtime_t remaining = deadline - system_time();
         if (bytes == 0 && remaining > 0) {
-            entry.Wait(B_RELATIVE_TIMEOUT, remaining < 2000 ? remaining : 2000);
+            const status_t result = entry.Wait(B_RELATIVE_TIMEOUT,
+                remaining < interval ? remaining : interval);
             bytes = read32(level);
+            // Lost notification with data ready. Shorten subsequent waits
+            // only for this transfer. Never busy-poll a stalled controller.
+            if (result != B_OK && bytes != 0)
+                interval = 250;
         }
         write32(mask, 0);
         if (ProBookRxFailed(bus->registers)) {
@@ -43,4 +47,12 @@ ProBookWaitForRx(pch_i2c_sim_info* bus)
     }
     condition.Unpublish();
     return bytes;
+}
+
+// Register/descriptor reads use the original, independent timeout.
+static inline uint32
+ProBookWaitForRx(pch_i2c_sim_info* bus)
+{
+    bigtime_t interval = 2000;
+    return ProBookWaitForRx(bus, system_time() + 500000, interval);
 }

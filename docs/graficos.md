@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.17.0
+# Vídeo e navegação no ProBook 0.18.0
 
 ## Firefox no Haiku
 
@@ -128,10 +128,11 @@ A imagem separada `probook-radeon-lab.img` usa [Haiku hrev60317 x86_64](https://
 ### Como reproduzir
 
 1. Execute `python3 tools/probook.py images` e `python3 tools/probook.py verify` para a base normal.
-2. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
-3. Consulte `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
+2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
+3. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
+4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
 
-Para validar as fontes sem montar a imagem, execute `python3 tools/radeon_lab.py --check`. A integração contínua executa esse teste a cada envio. Para atualizar a base de laboratório, confirme a revisão com `git ls-remote https://review.haiku-os.org/haiku refs/tags/hrev60317` usando a tag desejada. Revise também os limites do porte, as versões e as verificações de revisão em `tools/lab-build.sh`. A rotina de atualização da beta 6 mantém esse laboratório isolado.
+Para validar as fontes sem montar a imagem, execute `python3 tools/radeon_lab.py --check`. A integração contínua executa esse teste a cada envio. Para atualizar a base de laboratório, confirme a revisão com `git ls-remote https://review.haiku-os.org/haiku refs/tags/hrev60317` usando a tag desejada. Revise também os limites do porte, as versões e as verificações de revisão em `tools/lab-build.sh`, `tools/radv-sysroot.sh` e `tools/radv.py`. A rotina de atualização da beta 6 mantém esse laboratório isolado.
 
 A [adaptação da nightly](../patches/lab/0005-amdi0010-rx.patch) usa a variável de condição que o controlador já mantém por barramento. O simulador verifica perdas de interrupção, cancelamento e atrasos antes da compilação do I²C com as ferramentas e os cabeçalhos da própria nightly. O QEMU não emula os periféricos ELAN do HP.
 
@@ -159,3 +160,29 @@ A versão de laboratório gera automaticamente um arquivo `ProBook-Radeon-*` na 
 O [manifesto](../browser.json) fixa o Firefox e 13 dependências adicionais, com SHA-256 do índice e de cada pacote. A imagem experimental substitui as versões da ISO de `gcc_syslibs`, `sqlite` e `libpng16`. As alterações são feitas numa cópia descartável. A imagem básica fica com as bibliotecas originais.
 
 Use `python3 tools/browser.py check` para consultar o índice e `python3 tools/browser.py update` para atualizar o manifesto. A rotina acompanha os nomes já selecionados. Mudanças nas dependências podem exigir revisão da lista e das substituições em `tools/guest.sh`. O índice corrente pode deixar de oferecer uma versão antiga. Os arquivos verificados ficam em `~/.cache/haiku-probook/browser/`. A rotina semanal valida candidatos em QEMU e mantém a adoção sob revisão. No Haiku instalado, atualize o navegador pelo gerenciador de pacotes.
+
+## Vulkan Video na versão 0.18.0
+
+A [receita de compilação original](https://github.com/hans2294/haiku-amdgpu/blob/1803163f444748d9bd59812967ebd21892b3328a/port/mesa-build.sh) usa `-Dvideo-codecs=`. Isso zera as opções que controlam a publicação das extensões de decodificação no RADV. A [compilação local](../tools/radv-build.sh) habilita H.264, H.265, VP9 e AV1. A disponibilidade de cada codec ainda depende do dispositivo, firmware, kernel e filas expostas pelo driver. O projeto preserva as verificações de capacidade da Mesa e não força recursos experimentais por variável de ambiente.
+
+O [preparo do driver](../tools/radv.py) fixa por SHA-256 a Mesa 26.2.6, o libdrm 2.4.134 e o código do porte. Uma VM sem rede exporta os cabeçalhos e as bibliotecas da mesma nightly. A compilação cruzada no Linux produz apenas `libvulkan_radeon.so`. O processo confere as opções efetivas do compilador e a vinculação ao Haiku antes de substituir essa biblioteca no pacote local `mesa_radeon-26.2.6-2`. Os demais componentes da Mesa vêm do pacote original. A imagem beta 6 continua separada.
+
+O [teste nativo de vídeo](../video/README.md) executa automaticamente no laboratório e inclui o resultado no relatório. Ele verifica um quadro H.264 inicial e três quadros dependentes. O teste usa leitura de volta para comparação e não serve como reprodutor. A integração no Firefox ainda exige que o decodificador do navegador acione o backend e entregue superfícies ao compositor. A confirmação de WebGL ou da cópia SDMA não comprova essa etapa.
+
+A [tabela do driver AMD para Renoir](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/soc15.c#L138-L154) inclui H.264, H.265 e VP9. AV1 precisa de decodificação por software nesse notebook. Habilitar o codec na compilação permite testar outras GPUs compatíveis. O firmware e a presença de uma fila de vídeo compatível ainda precisam ser confirmados no Haiku físico.
+
+### Medições locais
+
+A imagem de laboratório inicializou por USB em QEMU. O teste carregou o Vulkan e o novo RADV, verificou a função de entrada do driver e retornou 77 sem dispositivo AMD. O Firefox executou a cena WebGL com Wasm. O renderizador OpenGL da VM era softpipe.
+
+Na Radeon Navi 48 `1002:7550` em Linux, o teste C++ passou nos quatro quadros com a camada de validação e a verificação de sincronização habilitadas. O RADV local emitiu um aviso de implementação de teste sem conformidade certificada. Separadamente, o [teste do FFmpeg](../tools/check_video.py) comparou os 300 quadros por codec por meio de hashes, inclusive os dois planos de cor. Cada amostra contém cinco segundos em 1920 × 1080 a 60 quadros por segundo.
+
+| Codec | Quadros iguais | CPU por software | CPU com Vulkan Video |
+|---|---:|---:|---:|
+| H.264 | 300/300 | 645 ms | 47 ms |
+| VP9 | 300/300 | 623 ms | 45 ms |
+| AV1 | 300/300 | 976 ms | 30 ms |
+
+As colunas de CPU mostram a mediana de três execuções do FFmpeg 9.0.1 sem exibição, em uma etapa separada da comparação de pixels. No caminho Vulkan a imagem permanece na GPU. Esses números são tempo acumulado de CPU do processo. A medição não inclui renderização da página, apresentação, áudio, gasto energético ou aquecimento. A GPU usada no ensaio é diferente da integrada ao notebook.
+
+Para comparar sistemas no mesmo notebook, os dados relevantes são o consumo de memória em repouso, o tempo entre quadros durante rolagem e reprodução, as perdas de quadros, o uso da CPU e do motor de vídeo, a potência e a temperatura estabilizadas. A mesma tela, brilho, taxa de atualização, página original, codec e duração evitam confundir o efeito do modo de leitura com o do sistema operacional. Os testes em VM não permitem classificar o Haiku frente ao Ubuntu ou ao Windows 11.

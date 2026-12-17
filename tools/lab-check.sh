@@ -10,6 +10,7 @@ df -P
 ls /system/packages/{haiku,mesa*,amdgpu*,libdrm,vulkan_loader,probook*,firefox}-*.hpkg
 cat "$HOME/config/settings/kernel/drivers/amdgpu"
 grep -qx 'devices 1636' "$HOME/config/settings/kernel/drivers/amdgpu"
+test -f /system/packages/mesa_radeon-26.2.6-2-x86_64.hpkg
 test -f /system/lib/libdrm_amdgpu.so
 test -f /system/lib/libffi.so.8
 test -x /system/bin/probook-sdma
@@ -28,10 +29,14 @@ for i in {1..40}; do
     sleep 1
 done
 cat "$HOME"/Desktop/ProBook-Radeon-*
+cat /tmp/probook-video.log
 grep -qx 'sdma_render unavailable submitted=0' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'sdma_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'gpu_gl_pixel ok' "$HOME"/Desktop/ProBook-Radeon-*
 probook-sdma --library | grep -x 'sdma_library ok'
+grep -qx 'video_library ok' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'video_decode unavailable' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'video_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 profile=$(mktemp -d)
 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!

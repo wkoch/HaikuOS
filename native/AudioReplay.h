@@ -44,28 +44,40 @@ struct AudioReplay {
     {
         if (invalid || !rate || count < rate / 10)
             return false;
+        // Compare AC energy in 20 ms windows. Discount one loudest window
+        // per channel so a single mechanical click cannot win over quiet speech.
+        const size_t window = rate / 50;
         double best = 0;
         for (unsigned c = 0; c < 2; ++c) {
-            double sum = 0, sum2 = 0;
-            for (size_t i = 0; i < count; ++i) {
-                double v = samples[i][c];
-                sum += v;
-                sum2 += v * v;
+            double total = 0, energy = 0, loudest = 0;
+            for (size_t i = 0; i < count; i += window) {
+                const size_t n = count - i < window ? count - i : window;
+                double sum = 0, sum2 = 0;
+                for (size_t j = 0; j < n; ++j) {
+                    const double v = samples[i+j][c];
+                    sum += v;
+                    sum2 += v * v;
+                }
+                const double ac = fmax(0., sum2 - sum * sum / n);
+                loudest = fmax(loudest, ac);
+                energy += ac;
+                total += sum;
             }
-            const double mean = sum / count;
-            const double variance = sum2 / count - mean * mean;
-            if (c == 0 || variance > best) {
+            const double score = energy - loudest;
+            if (score > best) {
                 selected = c;
-                center = mean;
-                best = variance;
+                center = total / count;
+                best = score;
             }
         }
+        if (best <= 0)
+            return false;
         double peak = 0;
         for (size_t i = 0; i < count; ++i)
             peak = fmax(peak, fabs(samples[i][selected] - center));
         if (peak < 0.0005)
             return false;
-        gain = fmin(8., 0.16 / peak);
+        gain = fmin(32., 0.16 / peak);
         return true;
     }
 

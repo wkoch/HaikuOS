@@ -4,6 +4,11 @@ static status_t
 ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
 {
     const addr_t regs = bus->registers;
+    // One budget across all FIFO refills. Allow slow transfers and a
+    // scheduling margin, without renewing 500 ms on every delayed byte.
+    const bigtime_t budget = length >= 1840 ? 500000 : 40000 + length * 250;
+    const bigtime_t deadline = system_time() + budget;
+    bigtime_t interval = 2000;
     size_t sent = 0, consumed = 0;
     while (consumed < length) {
         const uint32 queued = read32(regs + PCH_IC_TXFLR);
@@ -20,7 +25,7 @@ ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
         if (sent == consumed)
             return B_BUSY;
 
-        const uint32 ready = ProBookWaitForRx(bus);
+        const uint32 ready = ProBookWaitForRx(bus, deadline, interval);
         if (ready == 0 || ready > sent - consumed)
             return B_ERROR;
         for (uint32 i = 0; i < ready; ++i)

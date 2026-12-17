@@ -10,6 +10,7 @@ class Controller(unittest.TestCase):
     def test_receive_wait(self):
         program = r'''
 #include <cassert>
+using status_t = int; constexpr int B_OK = 0;
 using uint32 = unsigned;
 using bigtime_t = long long;
 using addr_t = unsigned long;
@@ -33,12 +34,13 @@ void write32(addr_t reg, uint32 val) {
 }
 struct ConditionVariableEntry {
     ~ConditionVariableEntry() { armed = false; }
-    void Wait(int flag, bigtime_t delay) {
+    int Wait(int flag, bigtime_t delay) {
         assert(armed && published && flag == B_RELATIVE_TIMEOUT);
         assert(delay > 0 && delay <= 2000);
         now += delay;
         if (scenario == 2) fifo = 7;  // Data arrived without an interrupt.
         if (scenario == 3 && now >= 6000) fifo = 2;  // Earlier wakes were spurious.
+        return -1;
     }
 };
 struct ConditionVariable {
@@ -54,7 +56,9 @@ int main() {
     for (scenario = 0; scenario < 5; ++scenario) {
         now = 0;
         fifo = scenario == 0 ? 4 : 0;
-        assert(ProBookWaitForRx(&bus) == expected[scenario]);
+        bigtime_t interval = 2000;
+        assert(ProBookWaitForRx(&bus, 500000, interval) == expected[scenario]);
+        assert(interval == (scenario == 2 || scenario == 3 ? 250 : 2000));
         assert(now == elapsed[scenario] && !armed && !published && mask == 0);
     }
 }

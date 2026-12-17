@@ -13,7 +13,7 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
-## Validação da versão 0.17.0
+## Validação da versão 0.18.0
 
 A compilação com `python3 tools/probook.py images` testa [20 transferências DMA](graficos.md#dma-no-qemu) dentro da VM descartável. O host exige um único registro `edu dma table=32768 bytes=4096 partial=64 transfers=20 pixels=ok` em `out/build.log` antes de substituir a mídia anterior. Se o QEMU instalado não oferecer `dma_mask` em `qemu-system-x86_64 -device edu,help`, use uma instalação com suporte a EDU.
 
@@ -101,3 +101,9 @@ Anote para cada item a imagem, a revisão, o resultado, o que fez e qualquer fal
 Somente depois de aceitar as limitações medidas. Se houver falha de armazenamento, travamento ou aquecimento anormal, interrompa os testes. Mantenha o pendrive de recuperação e prefira instalar primeiro num SSD reserva.
 
 Para um disco dedicado em UEFI, confirme o destino no DriveSetup. Use GPT, uma partição de sistema EFI em FAT32 e outra Be File System para o Haiku. **Reparticionar e formatar apaga dados.** No [Installer](https://i18n.haiku-os.org/userguide/data/export/docs/userguide/en/applications/installer.html), selecione o volume BFS como destino e use *Tools → Install EFI loader* na partição EFI do mesmo disco. Confirme o boot sem o pendrive e repita a matriz. Para retirar o driver, inicie pela imagem básica, monte o volume instalado e mova apenas `probook_i2c-*.hpkg` de `system/packages` desse volume para uma pasta de reserva, com o sistema instalado desligado.
+
+## Resultados de 0.18.0
+
+As duas imagens da beta 6 iniciaram por USB e NVMe virtuais. No teste NVMe da imagem com I²C, o Firefox registrou 60,1 chamadas de animação por segundo. Os vídeos de cinco segundos em H.264, VP9 e AV1 tiveram 300 quadros cada e nenhuma perda registrada. A CPU da VM marcou 26,8%, 28,1% e 28,6%, respectivamente. O caminho de gravação e escuta reproduziu o tom injetado de 730 Hz em 39 janelas de 100 ms.
+
+A [validação de vídeo](graficos.md#vulkan-video-na-versão-0180) separa a inicialização da imagem de laboratório do ensaio em GPU física no Linux. A execução virtual não usou uma Radeon do host.

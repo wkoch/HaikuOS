@@ -21,6 +21,7 @@ exec >lab.log 2>&1
 uname -svm
 uname -v | grep -q hrev60317
 bash kit/build.sh --lab-input
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Ivideo video/Decode.cpp -o probook-video
 trap 'echo "Erro na linha $LINENO"' ERR
 volume=/dev/disk/scsi/0/2/0/0
 target=$(df -P | awk -v dev="$volume" '$1 == dev {print $NF}')
@@ -69,12 +70,13 @@ mv "$work/renoir" "$firmware/data/firmware/amdgpu"
 cp "$work/data/licenses/libdrm" "$firmware/data/licenses/"
 mkdir -p "$firmware/bin"
 cp "$work/bin/probook-sdma" "$firmware/bin/"
-chmod +x "$firmware/bin/probook-sdma"
+cp probook-video "$firmware/bin/"
+chmod +x "$firmware/bin/"probook-{sdma,video}
 cat > "$firmware/.PackageInfo" <<'INFO'
 name probook_radeon
-version 0.17.0-1
+version 0.18.0-1
 architecture x86_64
-summary "Diagnóstico SDMA e firmwares AMD para o ProBook"
+summary "Testes de vídeo H.264, SDMA e firmwares AMD para o ProBook"
 description "Firmware AMD de 20261019 para as famílias Renoir, Raven e Picasso."
 vendor "ProBook Haiku"
 packager "ProBook Haiku"
@@ -88,17 +90,28 @@ licenses {
  "libdrm"
 }
 provides {
- probook_radeon = 0.17.0
+ probook_radeon = 0.18.0
 }
 requires {
  haiku
  amdgpu_linux
  libdrm
+ vulkan_loader
 }
 INFO
-(cd "$firmware" && package create -q "$packages/probook_radeon-0.17.0-1-x86_64.hpkg")
+(cd "$firmware" && package create -q "$packages/probook_radeon-0.18.0-1-x86_64.hpkg")
+# Repack only the Vulkan driver. Use staging space on the disposable target.
+mesa=$(mktemp -d "$target/.mesa-XXXXXX")
+(cd "$mesa" && package extract /probook/mesa_radeon-26.2.6-1-x86_64.hpkg)
+cp radv/mesa.PackageInfo "$mesa/.PackageInfo"
+mkdir -p "$mesa/data/licenses"
+cp radv/port-license radv/mesa-license "$mesa/data/licenses/"
+cp radv/libvulkan_radeon.so "$mesa/lib/"
+(cd "$mesa" && package create -q "$packages/mesa_radeon-26.2.6-2-x86_64.hpkg")
+[[ $mesa == "$target"/.mesa-?????? ]]
+rm -r "$mesa"
 rm -f "$packages"/{gcc_syslibs,libpng16,sqlite}-*.hpkg
-for file in amdgpu_linux-*.hpkg mesa_radeon-*.hpkg libdrm-*.hpkg vulkan_loader-*.hpkg kit/probook_i2c-*.hpkg probook_{tools,reader,teclado}-*.hpkg browser/*.hpkg; do
+for file in amdgpu_linux-*.hpkg libdrm-*.hpkg vulkan_loader-*.hpkg kit/probook_i2c-*.hpkg probook_{tools,reader,teclado}-*.hpkg browser/*.hpkg; do
     name=${file##*/}
     if [[ $file == browser/* ]] && compgen -G "$packages/${name%%-*}-*.hpkg" >/dev/null; then
         echo "Mantido da nightly: ${name%%-*}"

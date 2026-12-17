@@ -189,7 +189,7 @@ int main() {
             assert(!m.mask && !m.registered);
             if (failed) {
                 assert(m.consumed == pos);
-                assert(m.now == pos*25 + (event == Model::Stall ? 500000 : 25));
+                assert(m.now == (event == Model::Stall ? 56000 : pos*25 + 25));
             } else {
                 assert(!m.errors);
                 assert(m.now == 63*25 + (event == Model::LostIRQ ? 2000 : 0));
@@ -202,5 +202,10 @@ int main() {
     assert(transfer(8) == B_ERROR && !m.mask && m.now <= 2000);
     m = Model();
     m.blocked = true;
-    assert(transfer(8) == B_ERROR && !m.mask && m.now == 500000);
+    assert(transfer(8) == B_ERROR && !m.mask && m.now == 42000);
+    m = Model();
+    m.instant = false;
+    assert(transfer(64) == B_OK && m.now == 2000 + 63*250);
+    assert(!m.mask && !m.registered);
+    printf("All 64 notifications missed: %lld us, stall budget 56000 us\n", (long long)m.now);
 }

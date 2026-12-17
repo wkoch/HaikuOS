@@ -12,9 +12,9 @@ import time
 import zipfile
 
 if __package__:
-    from . import browser, check_controller, media, probook, verify
+    from . import browser, check_controller, media, probook, verify, vulkan_video, radv
 else:
-    import browser, check_controller, media, probook, verify
+    import browser, check_controller, media, probook, verify, vulkan_video, radv
 
 
 def sources(lock):
@@ -57,9 +57,9 @@ def fetch(directory, name, url, digest):
     return target
 
 
-def guest(work, output, base, image, inputs):
+def guest(work, output, base, image, inputs, sysroot=False):
     firmware, mcopy = media.tools(probook.CACHE)
-    script = 'lab-build' if base else 'lab-check'
+    script = 'radv-sysroot' if sysroot else 'lab-build' if base else 'lab-check'
     if not base:
         inputs = [Path(__file__).with_name('lab-web.html')]
     drive = work/(script+'.fat')
@@ -112,6 +112,8 @@ def guest(work, output, base, image, inputs):
         raise RuntimeError(log.read_text()[-1050:])
     if not base and not painted:
         raise RuntimeError('Firefox não exibiu a amostra WebGL no Haiku')
+    if sysroot:
+        subprocess.run([mcopy,'-i',drive,'::sysroot.tar',work/'sysroot.tar'],check=True)
     print(script,'OK',flush=True)
 
 
@@ -160,6 +162,23 @@ def read_report(text):
     elif 'gpu_gl_pixel ok' in lines:
         result.append('OpenGL devolveu o pixel esperado.')
     result.append('A cópia SDMA não mede a composição do Firefox nem a decodificação de vídeo.')
+    if any(line.startswith('video_') for line in lines):
+        lib = field('video_library')
+        decoded = field('video_decode')
+        code = field('video_exit')
+        devices = [line for line in lines if line.startswith('video_device ')]
+        if lib not in ('video_library ok', 'video_library unavailable') or devices not in ([], ['video_device 1636']):
+            raise ValueError('Dispositivo ou biblioteca de vídeo inconsistente')
+        if code == 'video_exit 77' and decoded == 'video_decode unavailable':
+            result.append('Vulkan Video H.264 indisponível neste boot.')
+        elif devices and lib == 'video_library ok' and code == 'video_exit 0' and (
+                decoded == 'video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok'):
+            result.append('Renoir decodificou 4 quadros H.264 Full HD via Vulkan Video. '
+                          'Os pixels conferem. A integração com o Firefox ainda não foi verificada.')
+        elif code == 'video_exit 1' and decoded == 'video_decode failed':
+            result.append('Falha no teste Vulkan Video H.264.')
+        else:
+            raise ValueError('Teste de vídeo inconsistente')
     return result
 
 
@@ -174,6 +193,9 @@ def run(check_only=False):
     if check_only:
         with tempfile.TemporaryDirectory() as tmp:
             prepare(lock, Path(tmp)/'kit')
+            test = vulkan_video.compile_native(Path(tmp),probook.CACHE/'radeon',fetch)
+            if subprocess.run([test,'--decode','external.h264'],timeout=5).returncode != 2:
+                raise ValueError('O teste Vulkan deve recusar entradas externas')
         return
     stable = probook.validate(json.loads(probook.LOCK.read_text()))
     artifacts = probook.OUT/'media'
@@ -204,11 +226,23 @@ def run(check_only=False):
         inputs.append(work/'browser')
         kit = work/'kit'
         prepare(lock, kit)
-        inputs.append(kit)
+        vulkan_video.stage(work/'video', cache, fetch)
+        inputs.extend((kit, work/'video'))
         for prefix in ('tools','reader','gpu','teclado'):
             inputs.extend(artifacts.glob(f'probook_{prefix}-*.hpkg'))
         builder = work/'builder.img'
         shutil.copyfile(image,builder)
+        # Obtain headers and link libraries from this exact nightly in an
+        # isolated VM. The snapshot and dummy disk are discarded after export.
+        sdk = work/'sdk'
+        sdk.mkdir()
+        empty = sdk/'empty.img'
+        empty.write_bytes(bytes(1024*1024))
+        driver = next(file for file in inputs if file.name.startswith('libdrm-'))
+        guest(sdk,output,builder,empty,[driver],sysroot=True)
+        print('Compilando RADV para Haiku...',flush=True)
+        radv.build(work/'cross',cache,fetch,sdk/'sysroot.tar',output)
+        inputs.append(work/'radv')
         guest(work,output,builder,image,inputs)
         guest(work,output,None,image,[])
         media.save_media([image],probook.ROOT/'radeon-lab.json',output)

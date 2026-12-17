@@ -93,18 +93,15 @@
  
 --- a/ProBookRx.h
 +++ b/ProBookRx.h
-@@ -21,8 +21,7 @@
+@@ -21,6 +21,5 @@
          return bytes;
  
-     const bigtime_t deadline = system_time() + 500000;
 -    ConditionVariable condition;
 -    condition.Publish(&bus->readwait, "pch_i2c");
 +    ConditionVariable& condition = bus->wait_read;
      while (bytes == 0) {
          ConditionVariableEntry entry;
-         condition.Add(&entry);
-@@ -41,6 +40,5 @@
-         if (remaining <= 0)
+@@ -46,5 +45,4 @@
              break;
      }
 -    condition.Unpublish();

@@ -43,6 +43,22 @@ int main() {
     assert(!clip->Prepare());
     clip->Append<float>(quiet.data(), quiet.size() * 4, 1, 44100, 1);
     assert(clip->invalid);
+    clip.reset(new AudioReplay);
+    // One sharp impulse on the left and a quiet, sustained signal on the right.
+    std::vector<float> weak(96000);
+    weak[0] = 1.0f;
+    for (unsigned i = 0; i < 48000; ++i)
+        weak[2*i+1] = 0.002f * sin(6.283185307179586 * 730 * i / 48000);
+    clip->Append<float>(weak.data(), weak.size()*4, 2, 48000, 1);
+    assert(clip->Prepare() && clip->selected == 1 && clip->gain == 32);
+    clip->Fill(weak.data(), 48000);
+    double peak = 0;
+    for (float v : weak) peak = fmax(peak, fabs(v));
+    assert(peak > 0.06 && peak < 0.065);
+    clip.reset(new AudioReplay);
+    quiet[0] = -1.f;
+    clip->Append<float>(quiet.data(), quiet.size()*4, 1, 48000, 1);
+    assert(!clip->Prepare());
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
