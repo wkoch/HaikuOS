@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ProBook • WebGL</title>
+<canvas id="probe" width="480" height="240"></canvas>
+<script>
+const gl = document.getElementById("probe").getContext("webgl", {preserveDrawingBuffer:true});
+if (gl && WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0]))) {
+    const pixel = new Uint8Array(4);
+    gl.clearColor(199/255, 73/255, 145/255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.readPixels(20,20,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    if (gl.getError() !== gl.NO_ERROR || pixel.join(",") !== "199,73,145,255")
+        document.body.replaceChildren();
+}
+</script>

@@ -1,0 +1,17 @@
+{
+  "port": "v0.2",
+  "revision": 60317,
+  "packages": {
+    "amdgpu_firmware-20261019-1-x86_64.hpkg": "8dc96bca731b0e3fa54d626b29dc1a866969fc7ca7d5c7d440b2e696342d667a",
+    "amdgpu_linux-6.12.115-1-x86_64.hpkg": "e33e6c6b56d598a4b9eeef4723e79f2f5a53ef21a603cc21ba4ece71b18cabe9",
+    "libdrm-2.4.134-1-x86_64.hpkg": "19303e21117a3cb6d49f85694e22b1de013f2d3d60e536cbc10c8df7452b5987",
+    "mesa_radeon-26.2.6-1-x86_64.hpkg": "393c7ff54fdf339b949cac893c87eebf8f146b4ac69db48650ced8e07d3835af",
+    "vulkan_loader-1.4.367-100-x86_64.hpkg": "57813df8a6c3276cd4e118049741ef25449b6856cd1485b7154b5936f8fa674a"
+  },
+  "zip_sha256": "751d26df7c3a8b8e45ee390046aa62599e16e51d46bf390f5cab6a03815850e8",
+  "source": "55e2e16e044364d19f7fd38fb3cb8a638f76b404",
+  "extra": {
+    "libffi-3.4.6-1-x86_64.hpkg": "9f3788e433701498e4409f2d7e2f8aec38d608af05b8391a79947145ab576685"
+  },
+  "repo_sha256": "dacacdcf5c15200cd357a999bcdae9b67806aed1df1ddab000b5e1d8fca40633"
+}

@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+[[ $1 == --vm && -e /probook/lab-check.sh ]]
+cd /probook
+exec >lab.log 2>&1
+trap 'sync; shutdown' EXIT
+trap 'echo "Erro na linha $LINENO"' ERR
+uname -svm
+df -P
+ls /system/packages/{haiku,mesa*,amdgpu*,libdrm,vulkan_loader,probook*,firefox}-*.hpkg
+cat "$HOME/config/settings/kernel/drivers/amdgpu"
+grep -qx 'devices 1636' "$HOME/config/settings/kernel/drivers/amdgpu"
+test -f /system/lib/libdrm_amdgpu.so
+test -f /system/lib/libffi.so.8
+test -x /system/bin/probook-sdma
+test -e /system/add-ons/kernel/drivers/input/i2c_hid
+grep -aq AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c
+test -f /system/add-ons/kernel/drivers/bin/amdgpu
+test ! -e /system/add-ons/kernel/drivers/bin/probook_gpu
+ls /system/data/firmware/amdgpu/renoir*
+for part in asd ce dmcub gpu_info me mec mec2 pfp rlc sdma ta vcn; do
+    test -s "/system/data/firmware/amdgpu/renoir_$part.bin"
+done
+test -x /system/apps/Firefox/Firefox
+test -e /system/apps/Firefox/browser/extensions/leitura@probook.local.xpi
+for i in {1..40}; do
+    if grep -q '^LAB_REPORT$' "$HOME"/Desktop/ProBook-Radeon-* 2>/dev/null; then break; fi
+    sleep 1
+done
+cat "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'sdma_render unavailable submitted=0' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'sdma_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'gpu_gl_pixel ok' "$HOME"/Desktop/ProBook-Radeon-*
+probook-sdma --library | grep -x 'sdma_library ok'
+profile=$(mktemp -d)
+/system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
+pid=$!
+sleep 18
+if ! kill -0 "$pid"; then
+    tail -20 firefox.log
+    exit 1
+fi
+kill "$pid"
+wait "$pid" || true
+echo LAB_CHECKED

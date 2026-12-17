@@ -82,7 +82,7 @@ def iso(lock):
     raise RuntimeError('Nenhum espelho forneceu uma imagem com o SHA-256 esperado.')
 
 
-def stage(lock, dest):
+def stage(lock, dest, *, lab=False):
     """Export only the files needed by the native driver, always from Git objects."""
     repo = CACHE / 'source.git'
     if not repo.exists():
@@ -122,6 +122,8 @@ def stage(lock, dest):
                       if 'copyright' in line.lower())
     (dest / 'NOTICE').write_text('\n'.join(dict.fromkeys(notice)) + '\n')
     for patch in sorted((ROOT / 'patches').glob('*.patch')):
+        if lab and (patch.parent / 'lab' / patch.name).is_file():
+            patch = patch.parent / 'lab' / patch.name
         # A separate working directory keeps the parent repository out of git apply.
         subprocess.run(['git', 'apply', '--check', patch], cwd=dest, check=True)
         subprocess.run(['git', 'apply', patch], cwd=dest, check=True)

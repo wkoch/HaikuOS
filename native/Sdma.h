@@ -4,8 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Offline SDMA v4 command generation. These addresses are GPU virtual
-// addresses in a simulated VM, never host pointers, PCI BARs or boot addresses.
+// SDMA v4 encoding. Callers use either simulated addresses or private GPU
+// virtual addresses allocated by libdrm, never host pointers or PCI BARs.
 // The live kernel driver deliberately has no submission or mapping interface.
 namespace ProBookGPU {
 namespace SDMA {

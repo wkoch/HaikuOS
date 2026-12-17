@@ -92,7 +92,11 @@ def desktop_state(pixels):
         return 'booting'
     if pixels.count(b'\xd8\xd8\xd8') > 50000 and pixels.count(b'\xff\xff\xff') > 10000:
         return 'welcome'
-    if blue > len(pixels) * .85 and pixels.count(b'\xff\xff\xff') > 100:
+    # Nightlies have only three desktop icons. Require Deskbar grey
+    # alongside the smaller white highlight in that case.
+    white = pixels.count(b'\xff\xff\xff')
+    if blue > len(pixels) * .85 and (white > 100 or
+            (white >= 50 and pixels.count(b'\xd8\xd8\xd8') >= 500)):
         return 'desktop'
     return 'booting'
 

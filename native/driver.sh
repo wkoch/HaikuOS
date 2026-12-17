@@ -25,4 +25,6 @@ if [[ ${1:-} == --edu ]]; then
 fi
 compile_module i2c_hid i2c_hid/*.cpp hid_shared/*.cpp
 compile_module pch_i2c -iquote acpica -iquote acpica/platform pch/*.cpp
-compile_module probook_gpu Renoir.cpp
+if [[ ${1:-} != --lab-input ]]; then
+    compile_module probook_gpu Renoir.cpp
+fi

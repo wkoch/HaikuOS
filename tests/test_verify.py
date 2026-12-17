@@ -50,7 +50,7 @@ class BootResults(unittest.TestCase):
                 'firefox reader idle OK\nfirefox reader original OK\nfirefox reader saved OK\n'
                 'firefox normal motion OK\n'
                 'firefox normal texture OK\n'
-                'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu fullhd OK\ngpu firmware OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
+                'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu fullhd OK\ngpu render absent OK\ngpu firmware OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
                 + text)
         verify.check_status(text, 'nvme', True)
         for invalid in ('', table*2, table.replace('installed=0', 'installed=1'),
@@ -61,7 +61,7 @@ class BootResults(unittest.TestCase):
                         full.replace('submitted=0', 'submitted=1'), full.replace('8296448', '8294400')):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(full, invalid), 'nvme', True)
-        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK', 'gpu firmware OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
+        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK', 'gpu render absent OK', 'gpu firmware OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
         usb = text.replace('/nvme/', '/usb/').replace('memory 32768', 'memory 16384')
@@ -149,6 +149,9 @@ class Monitor(unittest.TestCase):
         blue = bytes((51, 102, 152)) * 950000
         self.assertEqual(verify.media.desktop_state(blue), 'booting')
         self.assertEqual(verify.media.desktop_state(blue + b'\xff' * 3000), 'desktop')
+        nightly = blue + b'\xff'*186 + b'\xd8'*2142
+        self.assertEqual(verify.media.desktop_state(nightly), 'desktop')
+        self.assertEqual(verify.media.desktop_state(blue + b'\xff'*186), 'booting')
         prompt = blue + b'\xd8' * 165000 + b'\xff' * 40000
         self.assertEqual(verify.media.desktop_state(prompt), 'welcome')
         self.assertEqual(verify.media.desktop_state(b'\0' * 60000), 'booting')

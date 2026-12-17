@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.16.0-1
+version=0.17.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -32,7 +32,7 @@ requires {
 }
 INFO
     if [[ $name == probook_gpu ]]; then
-        sed -i '/^licenses {/a\    "AMD-Renoir"' "$work/$name/.PackageInfo"
+        sed -i '/^licenses {/a\    "AMD-Renoir"\n    "libdrm"' "$work/$name/.PackageInfo"
         sed -i '/^copyrights {/a\    "2024 Advanced Micro Devices, Inc."' "$work/$name/.PackageInfo"
     fi
     if [[ $name == probook_reader ]]; then
@@ -45,6 +45,20 @@ INFO
     (cd "$work/$name" && package create -q "$target")
     package list "$target"
 }
+package_input() {
+    drv="$work/probook_i2c"
+    mkdir -p "$drv/add-ons/kernel/drivers/input" "$drv/documentation/probook_i2c"
+    cp i2c_hid.bin "$drv/add-ons/kernel/drivers/input/i2c_hid"
+    mkdir -p "$drv/add-ons/kernel/busses/i2c"
+    cp pch_i2c.bin "$drv/add-ons/kernel/busses/i2c/pch_i2c"
+    cp NOTICE "$drv/documentation/probook_i2c/"
+    package_dir probook_i2c "Driver HID sobre I2C experimental para o ProBook"
+}
+if [[ ${1:-} == --lab-input ]]; then
+    bash driver.sh --lab-input
+    package_input
+    exit
+fi
 app="$work/probook_tools"
 mkdir -p "$app/apps" "$app/bin" "$app/data/deskbar/menu/Applications"
 g++ -std=c++17 -Wall -Wextra -O2 ProBook.cpp -lbe -o "$app/apps/ProBook"
@@ -63,6 +77,9 @@ if [[ ${1:-} == --i2c ]]; then
     cp firmware/renoir_{sdma,vcn}.bin "$gpu/data/firmware/probook_gpu/"
     cp firmware/LICENSE.amdgpu "$gpu/data/licenses/AMD-Renoir"
     chmod 644 "$gpu"/data/firmware/probook_gpu/*.bin "$gpu/data/licenses/AMD-Renoir"
+    mkdir -p "$gpu/bin"
+    cp LICENSE.libdrm "$gpu/data/licenses/libdrm"
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror DrmProbe.cpp -o "$gpu/bin/probook-sdma"
     cp probook_gpu.bin "$gpu/add-ons/kernel/drivers/bin/probook_gpu"
     ln -s ../../bin/probook_gpu "$gpu/add-ons/kernel/drivers/dev/misc/probook_gpu"
     fox="$work/probook_reader/apps/Firefox"
@@ -73,13 +90,7 @@ if [[ ${1:-} == --i2c ]]; then
     echo 'pref("extensions.autoDisableScopes", 11);' > "$fox/browser/defaults/preferences/probook.js"
     package_dir probook_reader "Leitura automática do Firefox para o ProBook"
     package_dir probook_gpu "Sonda PCI de vídeo do ProBook"
-    drv="$work/probook_i2c"
-    mkdir -p "$drv/add-ons/kernel/drivers/input" "$drv/documentation/probook_i2c"
-    cp i2c_hid.bin "$drv/add-ons/kernel/drivers/input/i2c_hid"
-    mkdir -p "$drv/add-ons/kernel/busses/i2c"
-    cp pch_i2c.bin "$drv/add-ons/kernel/busses/i2c/pch_i2c"
-    cp NOTICE "$drv/documentation/probook_i2c/"
-    package_dir probook_i2c "Driver HID sobre I2C experimental para o ProBook"
+    package_input
 fi
 
 keyboard="$work/probook_teclado"

@@ -44,6 +44,11 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     grep -qx 'gpu_table contiguous=32768 identity_pages=4060 installed=0' <<< "$full"
     grep -Eq '^gpu_fullhd pages=4052 runs=[1-9][0-9]{0,3} commands=2048 copy=8296448 submitted=0$' <<< "$full"
     echo 'gpu fullhd OK'
+    test -f /system/data/licenses/libdrm
+    rc=0
+    render=$(probook-sdma --copy) || rc=$?
+    [[ $rc == 77 && $render == 'sdma_render unavailable submitted=0' ]]
+    echo 'gpu render absent OK'
     test -s /system/data/licenses/AMD-Renoir
     grep -qx 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0' report.txt
     echo 'gpu firmware OK'

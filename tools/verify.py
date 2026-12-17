@@ -51,7 +51,7 @@ def check_status(text, bus, experimental):
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
             or 'gl pixel OK' not in lines
-            or (experimental and not {'gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK',
+            or (experimental and not {'gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK', 'gpu render absent OK',
                                        'gpu firmware OK', f'gpu memory {vram} OK'} <= set(lines))
             or (experimental and bus == 'nvme' and not
                 ({f'firefox normal {checks} OK'

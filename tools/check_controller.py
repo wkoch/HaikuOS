@@ -19,7 +19,8 @@ def check(kit, sanitize=False):
         (tmp / 'operations.inc').write_text(ops)
         flags = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                  '-fno-omit-frame-pointer'] if sanitize else []
-        subprocess.run(['g++', *flags, '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
+        controller = ['-DPROBOOK_PERSISTENT_CV'] if 'bus->wait_read.Add(' in source else []
+        subprocess.run(['g++', *flags, *controller, '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
                         '-I', kit / 'pch', ROOT / 'tests/pch_sim.cpp', '-o', tmp / 'pch'], check=True)
         subprocess.run([tmp / 'pch'], timeout=10, check=True)
 

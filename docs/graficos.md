@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.16.0
+# Vídeo e navegação no ProBook 0.17.0
 
 ## Firefox no Haiku
 
@@ -117,7 +117,42 @@ O teste verifica cada byte dos dois quadros após cada cópia de pixels. Só os 
 
 O módulo EDU fica na VM descartável de compilação e não faz parte dos pacotes. Nas imagens finais o ensaio sob demanda termina depois de montar a tabela. `installed=0` indica que ela não foi instalada na GPU. Os endereços permanecem no kernel.
 
-**Limite atual.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
+**Limite da sonda da beta 6.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
+
+## Laboratório Radeon
+
+A imagem separada `probook-radeon-lab.img` usa [Haiku hrev60317 x86_64](https://download.haiku-os.org/nightly-images/x86_64/) e os pacotes [haiku-amdgpu v0.2](https://github.com/hans2294/haiku-amdgpu/releases/tag/v0.2). O porte incorpora o driver do Linux com uma camada de compatibilidade no próprio Haiku. O [projeto do porte](https://github.com/hans2294/haiku-amdgpu/tree/v0.2#known-problems) relata travamentos, depende de interfaces privadas e restringe a carga a kernels a partir de hrev60102. A beta 6 do ProBook usa a série hrev59866. O porte não foi ativado nas duas imagens dessa série.
+
+**Limite de uso.** A terceira imagem serve para desenvolvimento em mídia separada. A seleção `devices 1636` restringe o porte à Radeon AMD com esse ID. Não filtra o subsistema HP. A inicialização da placa pode falhar ou travar, inclusive antes de salvar um relatório. O [mecanismo de recuperação do porte](https://github.com/hans2294/haiku-amdgpu/tree/v0.2#trying-another-card) depende de gravar o estado de boot e não é garantia em mídia live. Não instale essa imagem no SSD. A validação no QEMU usa discos temporários, sem repasse da placa do host.
+
+### Como reproduzir
+
+1. Execute `python3 tools/probook.py images` e `python3 tools/probook.py verify` para a base normal.
+2. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
+3. Consulte `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
+
+Para validar as fontes sem montar a imagem, execute `python3 tools/radeon_lab.py --check`. A integração contínua executa esse teste a cada envio. Para atualizar a base de laboratório, confirme a revisão com `git ls-remote https://review.haiku-os.org/haiku refs/tags/hrev60317` usando a tag desejada. Revise também os limites do porte, as versões e as verificações de revisão em `tools/lab-build.sh`. A rotina de atualização da beta 6 mantém esse laboratório isolado.
+
+A [adaptação da nightly](../patches/lab/0005-amdi0010-rx.patch) usa a variável de condição que o controlador já mantém por barramento. O simulador verifica perdas de interrupção, cancelamento e atrasos antes da compilação do I²C com as ferramentas e os cabeçalhos da própria nightly. O QEMU não emula os periféricos ELAN do HP.
+
+### O que comprova uma cópia na GPU
+
+[probook-sdma](../native/DrmProbe.cpp) usa a [API pública do libdrm 2.4.134](https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz) através de `/dev/dri/renderD128`. Sem argumentos, consulta o dispositivo. Com `--library`, confere os símbolos sem abrir a placa. Com `--copy`, pede ao driver três buffers privados para origem, destino e comandos. A operação não muda o modo de vídeo nem escreve no framebuffer. O driver controla as traduções de memória e a sincronização.
+
+O programa aceita somente os pares de dispositivo e motor implementados. A [codificação](../native/SdmaSubmit.h) usa sete palavras por cópia no [SDMA 4 da Renoir](https://github.com/torvalds/linux/blob/v6.16/drivers/gpu/drm/amd/amdgpu/sdma_v4_0.c#L2560-L2575). O [SDMA 7 da Navi 48](https://github.com/torvalds/linux/blob/v6.16/drivers/gpu/drm/amd/amdgpu/sdma_v7_0.c#L1760-L1793) usa uma palavra adicional e o bit CPV. O teste espera uma confirmação por lote e compara os 8.294.400 bytes de cada superfície depois da cópia inteira e depois de atualizar dois cantos de 16 × 16.
+
+Na máquina Linux de desenvolvimento, a Navi 48 `1002:7550` passou com os cabeçalhos de sistema e com as declarações usadas na compilação do Haiku. Para repetir no Linux, compile `g++ -std=c++17 -O2 native/DrmProbe.cpp -ldl -o /tmp/probook-sdma` e execute `/tmp/probook-sdma --copy` com o usuário da sessão gráfica.
+
+A versão de laboratório gera automaticamente um arquivo `ProBook-Radeon-*` na área de trabalho. O comando `python3 tools/radeon_lab.py --report caminho-do-arquivo` interpreta uma única coleta e recusa registros de sucesso inconsistentes. A presença de `boot_guard` durante o primeiro minuto pode ser normal. A ausência do dispositivo de renderização resulta em `sdma_exit 77`. Só `sdma_copy ... fences=2 pixels=ok` junto com `sdma_exit 0` confirma as duas cópias nessa máquina. O resultado de SDMA não comprova composição acelerada do Firefox, decodificação VCN ou economia de energia. O [teste de navegador](../tools/lab-web.html) confere a pintura de um Canvas WebGL e a validação de um módulo WebAssembly, inclusive no caminho por software.
+
+### Resultados da versão 0.17.0
+
+| Ambiente | Resultado observado |
+|---|---|
+| Linux, Navi 48 física | As duas cópias foram confirmadas por SDMA 7. Todos os bytes conferem. |
+| Haiku beta 6, QEMU | Quatro boots por USB e NVMe. No Firefox, a amostra em leitura marcou 3,3% de CPU da VM e a página animada marcou 15,6%. O Canvas registrou 60,1 chamadas por segundo. Nenhum dos três vídeos descartou quadros nessa execução. |
+| Haiku hrev60317, QEMU | Boot USB, driver de tela básico, OpenGL por softpipe, libdrm carregada, sem dispositivo de renderização AMD. O relatório foi gerado e o monitor identificou a amostra WebGL do Firefox. |
+| ProBook, Renoir física | Ainda não medido. Sem confirmação da inicialização do AMDGPU, do painel interno, de SDMA 4 ou do uso da GPU pelo Firefox. |
 
 ## Atualização
 

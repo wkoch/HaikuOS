@@ -19,7 +19,14 @@ enum { B_OK = 0, B_BUSY = -1, B_BAD_VALUE = -2, B_ERROR = -3, B_RELATIVE_TIMEOUT
 #define TRACE(...)
 #define ERROR(...)
 #define CALLED()
+struct ConditionVariableEntry;
+struct ConditionVariable {
+    void Add(ConditionVariableEntry*);
+    void Publish(void*, const char*) {}
+    void Unpublish();
+};
 struct pch_i2c_sim_info {
+    ConditionVariable wait_read, wait_busy;
     addr_t registers = 0;
     bool readwait = false, probookRx = true;
     int32 busy = 0;
@@ -115,11 +122,11 @@ struct ConditionVariableEntry {
     }
     int Wait(void*, int flags, bigtime_t us) { return Wait(flags, us); }
 };
-struct ConditionVariable {
-    void Add(ConditionVariableEntry*) { assert(!m.registered); m.registered = true; }
-    void Publish(void*, const char*) {}
-    void Unpublish() { assert(!m.registered); }
-};
+void ConditionVariable::Add(ConditionVariableEntry*) {
+    assert(!m.registered);
+    m.registered = true;
+}
+void ConditionVariable::Unpublish() { assert(!m.registered); }
 #include "ProBookRx.h"
 #include "ProBookRead.h"
 #include "exec_command.inc"
@@ -139,7 +146,12 @@ int main() {
         m = Model();
         m.bus.probookRx = false;
         assert(transfer(length) == B_OK);
+#ifdef PROBOOK_PERSISTENT_CV
+        // The nightly also rechecks RXFLR before sleeping on generic controllers.
+        assert(m.now == 0);
+#else
         assert(m.now == (length == 16 ? 500000 : 1000000));
+#endif
         const auto before = m.now;
         m = Model();
         assert(transfer(length) == B_OK && !m.waits);

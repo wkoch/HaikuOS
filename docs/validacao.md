@@ -13,7 +13,7 @@ Use o modelo e a configuração da [HP Brasil](https://www.hp.com/br-pt/shop/pro
 
 Em cada imagem, teste o movimento e o clique do touchpad antes de tocar na tela. Depois, use o dedo para marcar os nove pontos no painel. Anote os resultados separadamente. No relatório da imagem experimental, procure as linhas `probook/elan ELAN071B` e `probook/elan ELAN2513`, além dos caminhos `/dev/input/.../i2c/...`. Na imagem básica é esperado que os marcadores do módulo experimental estejam ausentes.
 
-## Validação da versão 0.16.0
+## Validação da versão 0.17.0
 
 A compilação com `python3 tools/probook.py images` testa [20 transferências DMA](graficos.md#dma-no-qemu) dentro da VM descartável. O host exige um único registro `edu dma table=32768 bytes=4096 partial=64 transfers=20 pixels=ok` em `out/build.log` antes de substituir a mídia anterior. Se o QEMU instalado não oferecer `dma_mask` em `qemu-system-x86_64 -device edu,help`, use uma instalação com suporte a EDU.
 
@@ -24,6 +24,8 @@ O teste NVMe experimental também inicia o Firefox, verifica a leitura automáti
 No Linux de desenvolvimento, use `python3 tools/probook.py prepare` e `python3 tools/check_controller.py` para simular a recepção do controlador com as fontes do Haiku. O mesmo comando testa [1.024 sequências de toque](hardware.md#alterações-da-versão-080) com o interpretador HID da base selecionada. Ambos os testes rodam na geração das imagens e no GitHub Actions. Para repetir a verificação de memória feita no GitHub, use `python3 tools/check_controller.py --sanitize` com os runtimes ASan e UBSan do GCC instalados.
 
 Com as imagens prontas, rode `python3 tools/probook.py verify`. O teste automatizado inicia as duas imagens por USB e NVMe virtuais, verifica a variante do controlador, o teclado físico emulado e o virtual. No boot USB experimental, o QEMU também simula uma entrada HDA silenciosa e uma saída sem acesso ao áudio do computador. O teste abre o painel, clica nos nove alvos, repete dois cliques no mesmo alvo, salva quatro arquivos e verifica se o último mantém as etapas anteriores. A última etapa aciona **Gravar e ouvir (4 s)** com a entrada silenciosa e verifica se a reprodução foi dispensada. No teste NVMe experimental, o QEMU usa uma configuração ALSA privada com arquivos temporários. O teste injeta 730 Hz e exige pelo menos dez janelas de 100 ms da mesma frequência na saída, com tolerância de 20 Hz. O monitor espera até 90 segundos pela área de trabalho após a espera inicial. Os resultados ficam em `out/checks/`. O sufixo `-previous.txt` identifica o último resultado aprovado de uma rodada anterior e `-failed.txt` registra uma falha na rodada atual. Essas verificações podem ser repetidas sem o HP.
+
+As verificações acima usam as duas mídias da beta 6. O [laboratório Radeon](graficos.md#laboratório-radeon) tem uma base própria, relatório automático e testes separados.
 
 ### Coleta única no notebook
 
