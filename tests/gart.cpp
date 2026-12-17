@@ -78,7 +78,7 @@ static void Copy(size_t span)
     for (uint64_t slot : {0,2,4,21,38,511})
         assert(!s.table.entries[slot]);
     uint32_t words[256];
-    memcpy(words, resolve(Stage::kRing, false), sizeof(words));
+    memcpy(words, resolve(s.ring, false), sizeof(words));
     auto addr = [&](int i) { return words[i] | (uint64_t(words[i+1]) << 32); };
     assert(words[0] == 1 && words[1]+1 == sizeof(s.source) && !words[2]);
     for (size_t i = 0; i < sizeof(s.source); ++i)
@@ -93,7 +93,7 @@ static void Copy(size_t span)
         assert(words[i] == 0);
     // Mutate the whole source. Only the two corner tiles should change.
     memset(s.source, 0xe3, sizeof(s.source));
-    memcpy(words, resolve(Stage::kRing+1024, false), sizeof(words));
+    memcpy(words, resolve(s.ring+1024, false), sizeof(words));
     for (int i = 0; i < 224; i += 7) {
         assert(words[i] == 1 && words[i+1] == 63 && !words[i+2]);
         memcpy(resolve(addr(i+5), true), resolve(addr(i+3), false), 64);

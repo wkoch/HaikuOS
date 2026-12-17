@@ -17,6 +17,15 @@ class Comparison(unittest.TestCase):
         self.assertFalse(list(gpu_status(row.replace('262144', '900000'))))
         self.assertFalse(list(gpu_status(row+' extra')))
 
+    def test_layout(self):
+        row = 'gpu_layout source=mmhub window_mib=16 relocated=0'
+        self.assertIn('posição inicial', next(gpu_status(row)))
+        self.assertIn('deslocada', next(gpu_status(row[:-1]+'1')))
+        self.assertIn('virtual', next(gpu_status(row.replace('mmhub', 'virtual'))))
+        self.assertIn('indisponível', next(gpu_status('gpu_layout unavailable')))
+        for invalid in (row+' extra', row.replace('16', '32'), row[:-1]+'2'):
+            self.assertFalse(list(gpu_status(invalid)))
+
     def test_firmware_report(self):
         sample = 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0'
         self.assertIn('verificados', next(gpu_status(sample)))

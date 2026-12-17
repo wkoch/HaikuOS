@@ -32,6 +32,14 @@ def gpu_status(report):
             yield f'Memória de vídeo  {capacity[1]} KiB informados, {capacity[2]} KiB visíveis pela janela PCI'
         if line == 'gpu_memory unavailable':
             yield 'Capacidade de vídeo indisponível'
+        layout = re.fullmatch(r'gpu_layout source=mmhub window_mib=16 relocated=([01])', line)
+        if layout:
+            location = 'deslocada' if layout[1] == '1' else 'na posição inicial'
+            yield f'MMHUB compatível com a capacidade informada, janela simulada de 16 MiB {location}'
+        elif line == 'gpu_layout source=virtual window_mib=16 relocated=0':
+            yield 'Janela simulada de 16 MiB em VGA virtual'
+        elif line == 'gpu_layout unavailable':
+            yield 'Janela de teste Full HD indisponível'
         memory = re.fullmatch(r'gpu_staging pages=34 runs=([1-9]|[12]\d|3[0-5]) '
                               r'(commands=1024 copy=65536|commands=2048 copy=67584) submitted=0', line)
         if memory:

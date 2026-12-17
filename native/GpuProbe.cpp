@@ -32,6 +32,21 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--cpu"))
         return Cpu();
+    if (argc == 2 && !strcmp(argv[1], "--full-hd")) {
+        ProBookGPU::MemoryCheck m{};
+        int fd = open("/dev/misc/probook_gpu", O_RDONLY);
+        bool ok = fd >= 0 && ioctl(fd, ProBookGPU::kFullHD, &m, sizeof(m)) == 0;
+        if (fd >= 0)
+            close(fd);
+        if (!ok || m.mappedPages != 4052 || !m.physicalRuns || m.physicalRuns > 4060
+            || m.commandBytes != 2048 || m.copyBytes != 8296448) {
+            puts("gpu_fullhd unavailable");
+            return 1;
+        }
+        printf("gpu_fullhd pages=%u runs=%u commands=%u copy=%u submitted=0\n",
+            m.mappedPages, m.physicalRuns, m.commandBytes, m.copyBytes);
+        return 0;
+    }
     BApplication app("application/x-vnd.ProBook.GPU");
     ProBookGPU::Snapshot s {};
     int fd = open("/dev/misc/probook_gpu", O_RDONLY);
@@ -47,6 +62,12 @@ int main(int argc, char** argv)
             printf("gpu_memory capacity_kib=%u visible_kib=%u\n", video.capacityKiB, video.visibleKiB);
         else
             puts("gpu_memory unavailable");
+        ProBookGPU::LayoutCheck layout{};
+        if (ioctl(fd, ProBookGPU::kLayout, &layout, sizeof(layout)) == 0 && layout.windowMiB)
+            printf("gpu_layout source=%s window_mib=%u relocated=%u\n",
+                s.vendor == 0x1002 ? "mmhub" : "virtual", layout.windowMiB, layout.relocated);
+        else
+            puts("gpu_layout unavailable");
         ProBookGPU::FirmwareCheck fw{};
         if (ioctl(fd, ProBookGPU::kFirmwareCheck, &fw, sizeof(fw)) == 0)
             printf("gpu_firmware sdma=%08x bytes=%u vcn=%08x bytes=%u uploaded=0\n",

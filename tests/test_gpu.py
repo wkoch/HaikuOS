@@ -9,7 +9,7 @@ class Renoir(unittest.TestCase):
     def test_sdma(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("sdma_sim", "sdma_ring", "gart"):
+            for name in ("sdma_sim", "sdma_ring", "gart", "fullhd"):
                 with self.subTest(program=name):
                     binary = Path(tmp) / name
                     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
@@ -69,6 +69,20 @@ int main() {
     assert(reg.physical == 0xf0003000 && reg.width == 4 && reg.offset == 0x78c);
     auto memory = Measure(s, 0x100000, 512);
     assert(memory.capacityKiB == 524288 && memory.visibleKiB == 262144);
+    auto hub = HubPage(p,s);
+    assert(hub.physical == 0xf006a000 && hub.width == 4 && hub.offset == 0xb0);
+    assert(TrialBase(memory,224,255) == kTrialBase);
+    assert(TrialBase(memory,257,288) == kTrialBase);
+    assert(TrialBase(memory,225,256) == 257*kTrialWindow);
+    assert(TrialBase(memory,256,287) == 288*kTrialWindow);
+    assert(!TrialBase(memory,256,286) && !TrialBase(memory,256,288));
+    assert(!TrialBase(memory,287,256) && !TrialBase({},0,0));
+    assert(!TrialBase(memory,0xffffe1,0x1000000));
+    assert(!TrialBase(memory,UINT32_MAX,UINT32_MAX));
+    assert(!HubPage(p, Inspect(p,0,&fb)).physical);
+    h.base_register_sizes[5] = 0x40000;
+    assert(SizeRegister(p,s).physical && !HubPage(p,s).physical);
+    h.base_register_sizes[5] = 0x80000;
     assert(!Measure(s, 0x100000, 8).capacityKiB);
     assert(!Measure(s, 0, UINT32_MAX).capacityKiB);
     assert(!Measure(s, 0, 0).capacityKiB);
@@ -94,6 +108,7 @@ int main() {
     qemu.u.h0.base_registers[2] = 0xfe000000;
     qemu.u.h0.base_register_sizes[2] = 4096;
     auto vga = Inspect(qemu, 6, &fb);
+    assert(!HubPage(qemu,vga).physical);
     reg = SizeRegister(qemu, vga);
     assert(reg.physical == 0xfe000000 && reg.width == 2 && reg.offset == 0x514);
     assert(Measure(vga, 0, 256).capacityKiB == 16384);

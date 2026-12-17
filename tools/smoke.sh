@@ -36,6 +36,11 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "gpu memory $size OK"
     grep -Eq '^gpu_staging pages=34 runs=([1-9]|[12][0-9]|3[0-5]) commands=2048 copy=67584 submitted=0$' report.txt
     echo 'gpu staging OK'
+    grep -qx 'gpu_layout source=virtual window_mib=16 relocated=0' report.txt
+    full=$(probook-gpu --full-hd)
+    echo "$full"
+    [[ $full == "gpu_fullhd pages=4052 runs="*" commands=2048 copy=8296448 submitted=0" ]]
+    echo 'gpu fullhd OK'
     test -s /system/data/licenses/AMD-Renoir
     grep -qx 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0' report.txt
     echo 'gpu firmware OK'

@@ -49,9 +49,12 @@ bool Expand(const Entry* ranges, size_t count, uint64_t* pages, size_t capacity)
     return true;
 }
 
-// Single GART leaf in a test aperture. A page may be bound only once.
-struct Table {
-    static constexpr size_t kCount = kPage / sizeof(uint64_t);
+// Flat, CPU-side array of PTEs. The pages of this scratch array need not
+// be physically adjacent. It must never be used directly as a hardware root.
+template<size_t Pages>
+struct FlatTable {
+    static_assert(Pages && Pages <= 8, "bounded rehearsal only");
+    static constexpr size_t kCount = Pages * kPage / sizeof(uint64_t);
     uint64_t entries[kCount];
 
     bool Bind(size_t slot, const uint64_t* pages, size_t count, bool writable)
@@ -87,6 +90,7 @@ struct Table {
         return (pte & kAddress) + offset%kPage;
     }
 };
+using Table = FlatTable<1>;
 static_assert(sizeof(Table) == kPage, "GART table size");
 }
 }

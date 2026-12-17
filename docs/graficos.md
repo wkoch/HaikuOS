@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.14.0
+# Vídeo e navegação no ProBook 0.15.0
 
 ## Firefox no Haiku
 
@@ -35,9 +35,13 @@ A primeira rodada usou duas VMs em paralelo e capturas periódicas de tela. Na s
 
 Os resultados variam com a carga e a CPU do host. São amostras curtas de um sistema virtual. Para comparar execuções, consulte as linhas `video`, `firefox result` e `firefox normal fps` em `out/checks/probook-i2c-nvme.txt`.
 
+### Verificação completa da versão 0.15.0
+
+O Firefox no Haiku virtual usou `llvmpipe`. A CPU da VM marcou 3,4% em leitura e 14,0% no original com 18 animações. O Canvas registrou 60,1 chamadas por segundo. Em 300 quadros por vídeo, o navegador descartou três em VP9 e nenhum em H.264 e AV1. Os ensaios de memória Full HD já haviam terminado quando o Firefox abriu. Esses resultados não medem aceleração na Radeon.
+
 ## Capacidade de vídeo
 
-O módulo [probook_gpu](../native/Renoir.cpp) consulta um registro de tamanho se o dispositivo for reconhecido, a memória PCI estiver habilitada e o framebuffer de boot couber na região BAR0. A [seleção da página](../native/VideoMemory.h) se limita a uma leitura de uma página mapeada sem permissão de escrita. O driver libera o mapeamento imediatamente depois de consultar o registro. O processo do usuário não escolhe endereço nem tamanho.
+O módulo [probook_gpu](../native/Renoir.cpp) consulta um registro de tamanho se o dispositivo for reconhecido, a memória PCI estiver habilitada e o framebuffer de boot couber na região BAR0. A [seleção de registros](../native/VideoMemory.h) usa páginas fixas mapeadas uma por vez, somente para leitura. O driver libera cada mapeamento assim que termina a consulta. O processo do usuário não escolhe endereço nem tamanho.
 
 - Na Renoir, o deslocamento de 32 bits na BAR5 resulta do [segmento NBIF0 da AMD](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/include/renoir_ip_offset.h#L991) e do [registro RCC_CONFIG_MEMSIZE](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/include/asic_reg/nbio/nbio_7_0_offset.h#L4250-L4251). O valor corresponde a MiB e precisa ser verificado no HP.
 - Na [VGA do QEMU](https://www.qemu.org/docs/master/specs/standard-vga.html), a BAR2 contém os registros DISPI. A leitura do índice 10 usa unidades de 64 KiB. Os testes usam 16 MiB via USB e 32 MiB via NVMe.
@@ -69,7 +73,7 @@ Ao iniciar, o [driver do Haiku](../native/Renoir.cpp) abre os dois caminhos fixo
 
 ## Memória no kernel do Haiku
 
-Desde a versão 0.10.0, o Haiku executa uma preparação local ao carregar o [driver experimental](../native/Renoir.cpp). O Haiku reserva uma área temporária de 148 KiB com páginas fixadas na RAM. O [mapa de memória do kernel](https://github.com/haiku/haiku/blob/16b0cccfee3b22b47cbfbae125d6c5e2bfb3d100/src/system/kernel/vm/vm.cpp#L5360-L5457) descreve os trechos físicos das primeiras 35 páginas. Uma página guarda a tabela e outras 34 representam a fila, a confirmação e dois blocos de 64 KiB. As duas últimas páginas da área são de uso exclusivo do gerador de comandos.
+Desde a versão 0.10.0, o Haiku executa uma preparação local ao carregar o [driver experimental](../native/Renoir.cpp). O Haiku reserva uma área temporária de 148 KiB com páginas fixadas na RAM. O [mapa de memória do kernel](https://github.com/haiku/haiku/blob/16b0cccfee3b22b47cbfbae125d6c5e2bfb3d100/src/system/kernel/vm/vm.cpp#L5360-L5457) descreve os trechos físicos das primeiras 35 páginas. Uma página guarda a tabela e outras 34 representam a fila, a confirmação e dois blocos de 64 KiB. O gerador de comandos e as listas de páginas ficam fora dos blocos mapeados pela tabela.
 
 A [tabela de endereços GART](../native/RenoirGart.h) usa entradas de 64 bits e páginas de 4 KiB. O formato segue os [campos da AMD](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_vm.h#L57-L101), a [máscara de endereço](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_gmc.c#L155-L170) e o [tipo de memória UC em GFX9](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c#L1772-L1778). A tabela de teste deixa o bit de execução desligado e só permite escrita no destino e na confirmação. Entre os blocos há entradas inválidas. A rotina rejeita sobreposição, endereços desalinhados e intervalos fora de 48 bits.
 
@@ -82,6 +86,20 @@ gpu_staging pages=34 runs=35 commands=2048 copy=67584 submitted=0
 ```
 
 Em Linux, um [consumidor simulado](../tests/gart.cpp) lê os mesmos pacotes, faz a cópia página a página, compara todos os bytes e devolve a confirmação em 35 configurações de memória. O simulador muda toda a origem após a primeira cópia e exige que só os dois quadrados mudem no destino. O [teste da fila](../tests/sdma_ring.cpp) também combina uma cópia Full HD e uma região menor, recusa um lote com o último retângulo inválido e verifica esgotamento de espaço. Esse consumidor só existe nos testes do host.
+
+### Dois quadros Full HD
+
+Na versão 0.15.0 o driver da Renoir consulta também o [segmento MMHUB0](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/include/renoir_ip_offset.h#L863) na BAR5. Lê [MC_VM_FB_LOCATION_BASE e TOP](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_1_0_offset.h#L1932-L1935) na mesma página, sem escrever na placa. A AMD descreve [campos de 24 bits](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_1_0_sh_mask.h#L10041-L10046) em [unidades de 16 MiB](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/mmhub_v1_0.c#L37-L50).
+
+O teste exige que o último bloco coincida com o calculado a partir do primeiro e da capacidade informada pelo NBIF. Se a memória de vídeo incluir o bloco de 4 GiB, a janela simulada começa no bloco seguinte ao fim da memória de vídeo. Essa escolha não garante que o intervalo esteja livre na GPU. Se a leitura falhar ou os valores divergirem, o relatório mostra `gpu_layout unavailable` e o teste Full HD fica desabilitado. O ensaio pequeno continua disponível. A VGA do QEMU usa `source=virtual` e dispensa as leituras MMHUB.
+
+Na imagem experimental, `probook-gpu --full-hd` solicita o ensaio maior. O kernel reserva temporariamente cerca de 16 MiB, prepara os comandos, confere a tradução das páginas e libera a memória. Uma execução bem-sucedida deixa apenas as contagens em cache até o descarregamento do driver. A inicialização e o painel de relatórios não disparam esse ensaio. A automação o executa nos dois boots experimentais.
+
+- Cada quadro de 1920 × 1080 ocupa 8.294.400 bytes em 2.025 páginas. A tabela em oito páginas representa uma janela de 16 MiB. Os quadros, a fila e a confirmação usam 4.052 entradas. As demais ficam inválidas.
+- A cópia completa usa dois pacotes de 4.194.304 e 4.100.096 bytes. O segundo lote cobre dois cantos e acrescenta 2.048 bytes de pixels. O campo `copy=8296448` soma os bytes descritos pelos comandos. O campo `submitted=0` indica que a placa não os recebeu.
+- O [teste do host](../tests/fullhd.cpp) decodifica as entradas e os comandos separadamente. Ele simula a execução na CPU com 4.060 páginas físicas intercaladas em ordem inversa, confere os dois quadros byte por byte e verifica a confirmação de cada lote.
+
+Na verificação da versão 0.15.0, o kernel do Haiku encontrou 3.228 trechos físicos no boot por USB virtual e 3.168 no NVMe virtual. Ambos prepararam os mesmos 2.048 bytes de comandos. A automação exige que a contagem de trechos esteja entre 1 e 4.060.
 
 **Limite atual.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
 

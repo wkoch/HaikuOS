@@ -37,12 +37,19 @@ def check_status(text, bus, experimental):
     lines = text.splitlines()
     variant = 'i2c' if experimental else 'base'
     vram = 32768 if bus == 'nvme' else 16384
+    full = [line for line in lines if line.startswith('gpu_fullhd ')]
+    if experimental:
+        match = re.fullmatch(r'gpu_fullhd pages=4052 runs=([1-9][0-9]{0,3}) '
+                             r'commands=2048 copy=8296448 submitted=0', full[0]) if len(full) == 1 else None
+        if not match or int(match[1]) > 4060:
+            raise RuntimeError('Resultado Full HD ausente, duplicado ou inválido')
     if (not lines or lines[-1] != 'PROBOOK_SMOKE_OK'
             or not any(line.startswith(f'boot /dev/disk/{bus}/') for line in lines)
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
             or 'gl pixel OK' not in lines
-            or (experimental and not {'gpu aperture OK', 'gpu staging OK', 'gpu firmware OK', f'gpu memory {vram} OK'} <= set(lines))
+            or (experimental and not {'gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK',
+                                       'gpu firmware OK', f'gpu memory {vram} OK'} <= set(lines))
             or (experimental and bus == 'nvme' and not
                 ({f'firefox normal {checks} OK'
                   for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture', 'motion')}

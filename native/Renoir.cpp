@@ -18,6 +18,9 @@ int32 api_version = B_CUR_DRIVER_API_VERSION;
 static Snapshot sInfo;
 static MemoryCheck sMemory;
 static VideoMemory sVideo;
+static uint64_t sTrialBase;
+static int32 sFullState;
+static MemoryCheck sFull;
 static FirmwareCheck sFirmware;
 
 // The driver only inspects the files shipped in its package. No paths, offsets
@@ -81,27 +84,69 @@ static VideoMemory ReadVideoSize(const pci_info& info, const Snapshot& s,
     return Measure(s, boot->physical_frame_buffer-Memory(info.u.h0, 0).start, value);
 }
 
-// Once per driver load, never on an untrusted ioctl size or address.
-// No DMA mapping is assumed. Nothing is submitted to the device.
-static void CheckMemory()
+static uint64_t ReadLayout(const pci_info& info, const Snapshot& s)
 {
-    static_assert(B_PAGE_SIZE == Stage::kPage, "requires 4 KiB pages");
-    constexpr size_t bytes = (sizeof(Stage)+B_PAGE_SIZE-1) & ~(size_t(B_PAGE_SIZE)-1);
+    if (!sVideo.capacityKiB)
+        return 0;
+    if (s.vendor == 0x1234)
+        return kTrialBase; // virtual VGA has no AMD registers
+    const RegisterPage reg = HubPage(info, s);
+    if (!reg.physical)
+        return 0;
+    void* page = nullptr;
+    area_id area = map_physical_memory("probook mmhub", reg.physical,
+        kRegisterPage, B_ANY_KERNEL_ADDRESS, B_KERNEL_READ_AREA | B_UNCACHED_MEMORY, &page);
+    if (area < B_OK)
+        return 0;
+    const volatile uint32* p = (const volatile uint32*)((const uint8*)page + reg.offset);
+    const uint32 first = p[0];
+    const uint32 last = p[1];
+    delete_area(area);
+    return TrialBase(sVideo, first, last);
+}
+
+// Fixed sizes only. Keep even the worst-case scatter list off the kernel stack.
+template<class Job>
+static status_t PrepareFrame(uint64_t base, MemoryCheck& result)
+{
+    static_assert(B_PAGE_SIZE == Job::kPage, "requires 4 KiB pages");
+    static_assert(sizeof(Job) % alignof(physical_entry) == 0, "unaligned map");
+    constexpr size_t used = sizeof(Job) + Job::kBacking*sizeof(physical_entry);
+    constexpr size_t bytes = (used+B_PAGE_SIZE-1) & ~(size_t(B_PAGE_SIZE)-1);
     void* data = nullptr;
-    sMemory = {};
+    result = {};
     area_id area = create_area("probook gpu staging", &data, B_ANY_KERNEL_ADDRESS,
         bytes, B_FULL_LOCK, B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA);
     if (area < B_OK)
-        return;
-    Stage* stage = new(data) Stage{};
-    physical_entry ranges[Stage::kBacking];
-    uint32 count = Stage::kBacking;
-    if (get_memory_map_etc(B_CURRENT_TEAM, data, Stage::kBacking*Stage::kPage,
-            ranges, &count) == B_OK && count <= Stage::kBacking)
-        stage->Prepare(ranges, count, sMemory);
-    stage->~Stage();
-    memset(data, 0, bytes);
+        return area;
+    Job* stage = new(data) Job(base);
+    physical_entry* ranges = (physical_entry*)((uint8*)data+sizeof(Job));
+    uint32 count = Job::kBacking;
+    status_t status = get_memory_map_etc(B_CURRENT_TEAM, data, Job::kBacking*Job::kPage,
+        ranges, &count);
+    if (status == B_OK && (count > Job::kBacking || !stage->Prepare(ranges, count, result)))
+        status = B_BAD_DATA;
+    stage->~Job();
     delete_area(area);
+    return status;
+}
+
+// Do not allocate two frames at boot or during automatic report collection.
+static status_t FullCheck(void* dest)
+{
+    static_assert(FullHD::kWindow == kTrialWindow, "window size");
+    if (!sTrialBase)
+        return B_NOT_SUPPORTED;
+    const int32 state = atomic_test_and_set(&sFullState, 1, 0);
+    if (state == 1)
+        return B_BUSY;
+    if (state == 0) {
+        status_t status = PrepareFrame<FullHD>(sTrialBase, sFull);
+        atomic_set(&sFullState, status == B_OK ? 2 : 0);
+        if (status != B_OK)
+            return status;
+    }
+    return user_memcpy(dest, &sFull, sizeof(sFull));
 }
 
 static const char* sDevices[] = { kNode, nullptr };
@@ -125,6 +170,7 @@ static status_t Probe(Snapshot* out)
             uint16 command = pci->read_pci_config(p.bus, p.device, p.function, PCI_command, 2);
             *out = Inspect(p, command, boot);
             sVideo = ReadVideoSize(p, *out, boot);
+            sTrialBase = ReadLayout(p, *out);
         }
         status = B_OK;
         break;
@@ -143,6 +189,12 @@ static status_t Close(void*) { return B_OK; }
 
 static status_t Control(void*, uint32 op, void* dest, size_t size)
 {
+    if (op == kFullHD && size == sizeof(sFull) && IS_USER_ADDRESS(dest))
+        return FullCheck(dest);
+    if (op == kLayout && size == sizeof(LayoutCheck) && IS_USER_ADDRESS(dest)) {
+        LayoutCheck layout{sTrialBase ? 16u : 0u, sTrialBase && sTrialBase != kTrialBase};
+        return user_memcpy(dest, &layout, sizeof(layout));
+    }
     if (op == kFirmwareCheck && size == sizeof(sFirmware) && IS_USER_ADDRESS(dest))
         return user_memcpy(dest, &sFirmware, size);
     if (op == kVideoMemory && size == sizeof(sVideo) && IS_USER_ADDRESS(dest))
@@ -164,7 +216,7 @@ extern "C" status_t init_driver()
     status_t status = Probe(&sInfo);
     if (status == B_OK) {
         sFirmware = CheckFirmware();
-        CheckMemory();
+        PrepareFrame<Stage>(sTrialBase ? sTrialBase : Stage::kBase, sMemory);
     }
     return status;
 }

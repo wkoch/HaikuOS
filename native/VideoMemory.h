@@ -5,7 +5,7 @@
 
 namespace ProBookGPU {
 
-// The only two permitted register reads. Byte offsets are relative to the
+// Fixed read-only probes. Byte offsets are relative to the
 // register BAR, not the framebuffer aperture. There is no caller-supplied
 // offset or length in the ioctl interface.
 struct RegisterPage {
@@ -37,6 +37,34 @@ RegisterPage SizeRegister(const Info& info, const Snapshot& boot)
         || aperture.Contains(regs.start, 1) || regs.Contains(aperture.start, 1))
         return {};
     return {regs.start + page, offset-page, amd ? 4u : 2u};
+}
+
+// MMHUB0 segment 0, MC_VM_FB_LOCATION_BASE and TOP (adjacent dwords).
+template<class Info>
+RegisterPage HubPage(const Info& info, const Snapshot& boot)
+{
+    if (info.vendor_id != 0x1002 || !SizeRegister(info, boot).physical)
+        return {};
+    const Region regs = Memory(info.u.h0, 5);
+    constexpr uint32_t offset = (0x1a000 + 0x82c)*4;
+    constexpr uint32_t page = offset & ~(kRegisterPage-1);
+    static_assert(offset-page+8 <= kRegisterPage, "both registers on one page");
+    if (page > regs.bytes-kRegisterPage)
+        return {};
+    return {regs.start+page, offset-page, 4};
+}
+
+// Only for the CPU rehearsal. This is not a reservation in a live GPU VM.
+constexpr uint64_t kTrialBase = 1ULL << 32;
+constexpr uint64_t kTrialWindow = 1ULL << 24;
+inline uint64_t TrialBase(VideoMemory video, uint32_t first, uint32_t last)
+{
+    const uint64_t size = uint64_t(video.capacityKiB) << 10;
+    if (!size || size > (16ULL<<30) || first > last || last > 0xffffff
+        || last-first != (size-1)/kTrialWindow)
+        return 0;
+    const uint64_t block = kTrialBase/kTrialWindow;
+    return first <= block && block <= last ? (uint64_t(last)+1)*kTrialWindow : kTrialBase;
 }
 
 inline VideoMemory Measure(const Snapshot& boot, uint64_t bootOffset, uint32_t raw)
