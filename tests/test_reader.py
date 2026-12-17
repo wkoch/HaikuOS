@@ -46,6 +46,15 @@ class Bundle(unittest.TestCase):
                 Reader.render(source, 'https://example.org/', 'auto'), 'text/html');
             document.body.replaceWith(doc.body);
         ''' + (reader.ROOT/'page.js').read_text() + '''
+            const select = document.querySelector('header .theme');
+            const main = document.querySelector('main');
+            for (const mode of ['resume','shop','news','blog','auto']) {
+                select.value = mode;
+                select.dispatchEvent(new Event('change'));
+                const expected = mode === 'auto' ? 'text' : mode;
+                if (document.body.dataset.theme !== expected || document.querySelector('main') !== main)
+                    throw Error('theme replaced the article');
+            }
             const menu = document.querySelector('.outline');
             const summary = menu.querySelector('summary');
             summary.click();

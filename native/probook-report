@@ -29,7 +29,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         if [ -d "/dev/$d" ]; then find "/dev/$d" ! -type d; fi
     done
     if command -v probook-gpu >/dev/null; then
-        probook-gpu | awk '/^gpu_(pci|boot|memory|staging|display|renderer|gl_pixel) /' || echo "gpu_probe incomplete"
+        probook-gpu | awk '/^gpu_(pci|boot|memory|firmware|staging|display|renderer|gl_pixel) /' || echo "gpu_probe incomplete"
     fi
     echo "Diagnóstico de entrada"
     if command -v probook-input >/dev/null; then

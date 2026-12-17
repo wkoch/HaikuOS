@@ -125,7 +125,11 @@ const Reader = (() => {
             theme = 'resume';
         else if (!reference && (schema('BlogPosting') || schema('Article') || /article|blog/.test(kind) || root.querySelector('article')))
             theme = 'blog';
-        if (Object.hasOwn(themes, mode)) theme = mode;
+        // Keep extraction independent from presentation. A preview can
+        // change its typography without requesting the article again.
+        const detected = theme;
+        const selected = Object.hasOwn(themes, mode) ? mode : 'auto';
+        if (selected !== 'auto') theme = selected;
         const offers = Array.isArray(product?.offers) ? product.offers[0] : product?.offers;
         const price = field(offers,'price') || meta('product:price:amount') ||
             clean(prices[0]?.getAttribute('content') || prices[0]?.getAttribute('data-price') || prices[0]?.textContent);
@@ -151,12 +155,24 @@ const Reader = (() => {
         const host = el('span',hostname,'host');
         const toggle = el('button','Abrir original','original');
         const remember = el('button','Sempre original aqui','remember');
-        bar.append(brand,host,remember,toggle);
+        const picker = el('select','','theme');
+        picker.dataset.detected = detected;
+        picker.setAttribute('aria-label','Tema da leitura');
+        for (const [id,label] of Object.entries({auto:'Automático', ...themes})) {
+            const option = el('option',label);
+            option.value = id;
+            option.defaultSelected = id === selected;
+            picker.append(option);
+        }
+        const save = el('button','Salvar tema','save-theme');
+        save.title = 'Usar este tema nas próximas visitas a '+hostname;
+        save.setAttribute('aria-live','polite');
+        bar.append(brand,host,picker,save,remember,toggle);
         const page = el('main');
         const tag = el('div',themes[theme],'kind');
         page.append(tag,el('h1',(title || hostname).slice(0,300)));
         if (byline && articles.length <= 1 && !catalog) page.append(el('div',byline.slice(0,240),'byline'));
-        if (theme === 'shop' && price && !catalog) page.append(el('div',clean(currency+' '+price).slice(0,80),'price'));
+        if (detected === 'shop' && price && !catalog) page.append(el('div',clean(currency+' '+price).slice(0,80),'price'));
         const copy = el(['ul','ol'].includes(source.localName) ? source.localName : 'section');
         let count = 0, visited = 0, pictures = 0, partial = false;
         const ids = new Set([body.id]);
@@ -176,7 +192,7 @@ const Reader = (() => {
             }
             if (node.nodeType !== 1 && node !== source) return;
             const name = node.localName || '';
-            if (theme === 'shop' && !catalog && node === prices[0] && clean(node.textContent) === price) return;
+            if (detected === 'shop' && !catalog && node === prices[0] && clean(node.textContent) === price) return;
             if (node !== source && name === 'h1' && clean(node.textContent) === title
                 && !node.closest('a') && !node.querySelector('a')) return;
             if (name === 'img') {
@@ -207,7 +223,7 @@ const Reader = (() => {
                     const url = safeURL(node.getAttribute('href'),base);
                     if (url) dest.setAttribute('href',url);
                 }
-                if (theme === 'shop' && catalog && name === 'article') dest.className = 'item';
+                if (detected === 'shop' && catalog && name === 'article') dest.className = 'item';
                 parent.append(dest);
             }
             for (const child of node.childNodes) {
@@ -237,7 +253,7 @@ const Reader = (() => {
             if (lines.length > 300) partial = true;
             contents = clean(copy.textContent);
         }
-        if (theme !== 'shop') outline(copy,bar);
+        if (detected !== 'shop') outline(copy,bar);
         if (description && contents.length < 140 && !contents.includes(description))
             page.append(el('p',description.slice(0,1500),'summary'));
         if (contents.length < 40 && !description && !price && !copy.querySelector('.item')) {

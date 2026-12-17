@@ -214,7 +214,10 @@ def build(base, kit, cache, out):
                 if vm.poll() is None:
                     vm.kill()
         log = out / 'build.log'
-        subprocess.run([mcopy, '-oi', disk, '::build.log', log], check=True)
+        # Extract to a fresh file. Some mcopy versions still prompt for
+        # confirmation on a terminal even with -o and an existing log.
+        subprocess.run([mcopy, '-i', disk, '::build.log', work/'build.log'], check=True)
+        shutil.copyfile(work/'build.log', log)
         if vm.returncode or not log.read_text().rstrip().endswith('PROBOOK_OK'):
             raise RuntimeError(log.read_text()[-1800:])
         subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)

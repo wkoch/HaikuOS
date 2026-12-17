@@ -10,9 +10,9 @@ import subprocess
 import tempfile
 
 if __package__:
-    from . import reader
+    from . import check_firmware, reader
 else:
-    import reader
+    import check_firmware, reader
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'release.json'
@@ -135,6 +135,7 @@ def prepare(lock):
         src = Path(tmp) / 'kit'
         stage(lock, src)
         reader.pack(src)
+        check_firmware.stage(src, CACHE)
         dest = OUT / 'kit'
         if dest.exists():
             shutil.rmtree(dest)
@@ -144,7 +145,7 @@ def prepare(lock):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['check', 'update', 'prepare', 'iso', 'images', 'verify'])
+    parser.add_argument('command', choices=['check', 'update', 'prepare', 'iso', 'images', 'verify', 'verify-browser'])
     args = parser.parse_args()
     lock = validate(json.loads(LOCK.read_text()))
     if args.command in ('check', 'update'):
@@ -162,9 +163,9 @@ def main():
         print(prepare(lock))
     elif args.command == 'iso':
         print(iso(lock))
-    elif args.command == 'verify':
+    elif args.command in ('verify', 'verify-browser'):
         import verify
-        verify.run(lock, CACHE, OUT)
+        verify.run(lock, CACHE, OUT, browser_only=args.command == 'verify-browser')
     else:
         import browser
         import check_controller

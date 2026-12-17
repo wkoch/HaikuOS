@@ -5,7 +5,7 @@ function sample(source, theme, mode='auto') {
     const result = Reader.render(source, 'https://example.org/posts/page', mode);
     const doc = new DOMParser().parseFromString(result,'text/html');
     check(doc.body.dataset.theme === theme, 'theme '+theme);
-    check(doc.querySelectorAll('button').length === 2, 'actions');
+    check(doc.querySelectorAll('button').length === 3 && doc.querySelector('header .theme')?.value === mode, 'actions');
     check(!doc.querySelector('script,style,link,iframe,form,object,svg,[onclick],[onerror]'), 'remote markup');
     return doc;
 }
@@ -29,6 +29,9 @@ try {
     sample('<main><div id="mw-content-text">'+headlines+'</div></main>', 'text');
     const guide = sample('<meta property="article:section" content="getting-started"><article><h2 id="top">A</h2><a href="#top">Topo</a></article>', 'text');
     check(guide.querySelector('#top') && guide.querySelector('a').hash === '#top', 'anchor');
+    const styled = sample('<article class="product_page"><p class="price_color">€ 7</p></article>','blog','blog');
+    check(styled.querySelector('.theme').dataset.detected === 'shop'
+        && styled.querySelector('.price').textContent === '€ 7', 'price survives a theme override');
     const jsonLD = value => '<script type="application/ld+json">'+JSON.stringify(value)+'<\/script>';
     const article = {'@type':'https://schema.org/NewsArticle',headline:'Edição de domingo',
         author:{name:'Vera'},datePublished:'2026-01-01',isAccessibleForFree:true,

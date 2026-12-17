@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.13.0-1
+version=0.14.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -31,6 +31,10 @@ requires {
     haiku
 }
 INFO
+    if [[ $name == probook_gpu ]]; then
+        sed -i '/^licenses {/a\    "AMD-Renoir"' "$work/$name/.PackageInfo"
+        sed -i '/^copyrights {/a\    "2024 Advanced Micro Devices, Inc."' "$work/$name/.PackageInfo"
+    fi
     if [[ $name == probook_reader ]]; then
         sed -i '/^requires {/a\    firefox' "$work/$name/.PackageInfo"
     fi
@@ -55,6 +59,10 @@ if [[ ${1:-} == --i2c ]]; then
     bash driver.sh
     gpu="$work/probook_gpu"
     mkdir -p "$gpu/add-ons/kernel/drivers/bin" "$gpu/add-ons/kernel/drivers/dev/misc"
+    mkdir -p "$gpu/data/firmware/probook_gpu" "$gpu/data/licenses"
+    cp firmware/renoir_{sdma,vcn}.bin "$gpu/data/firmware/probook_gpu/"
+    cp firmware/LICENSE.amdgpu "$gpu/data/licenses/AMD-Renoir"
+    chmod 644 "$gpu"/data/firmware/probook_gpu/*.bin "$gpu/data/licenses/AMD-Renoir"
     cp probook_gpu.bin "$gpu/add-ons/kernel/drivers/bin/probook_gpu"
     ln -s ../../bin/probook_gpu "$gpu/add-ons/kernel/drivers/dev/misc/probook_gpu"
     fox="$work/probook_reader/apps/Firefox"

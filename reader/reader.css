@@ -11,6 +11,11 @@
 #pb-leitura-v1 .brand {font-size:19px;font-weight:750;letter-spacing:-.5px;color:var(--accent)}
 #pb-leitura-v1 .host {border-left:1px solid #cbd6d4;padding-left:14px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#516468}
 #pb-leitura-v1 button {font:600 14px system-ui,sans-serif;background:var(--accent);color:white;border:0;border-radius:8px;padding:12px 18px;cursor:pointer;min-height:44px}
+#pb-leitura-v1 .theme {
+    padding:8px 10px;background:white;border:1px solid #b6c9c5;border-radius:8px;
+    font:600 14px system-ui,sans-serif;color:var(--accent);min-height:44px;cursor:pointer
+}
+#pb-leitura-v1 button.save-theme {padding:8px 10px;color:var(--accent);background:var(--paper);border:1px solid #dce2df}
 #pb-leitura-v1 button.remember {background:#eff4f3;color:#214641}
 #pb-leitura-v1 button:hover {filter:brightness(.92)}
 #pb-leitura-v1 main {max-width:720px;margin:clamp(32px,6vw,90px) auto 15vh;padding:0 5vw}
@@ -58,9 +63,23 @@
 #pb-leitura-v1 .outline nav a:is(:hover,:focus-visible) {background:#eef3f1;text-decoration:underline}
 #pb-leitura-v1 :is(sup,li,p,div)[id] {scroll-margin-top:140px}
 #pb-leitura-v1 .item {content-visibility:auto;contain-intrinsic-size:auto 190px}
-@media(max-width:850px) {
-    #pb-leitura-v1 > header:has(.outline) {flex-wrap:wrap;gap:6px}
-    #pb-leitura-v1 > header:has(.outline) .host {flex-basis:35%}
-    #pb-leitura-v1 > header:has(.outline) button {flex:1;padding:10px}
+@media(max-width:1000px) {
+    #pb-leitura-v1 > header {flex-wrap:wrap;gap:6px}
+    #pb-leitura-v1 > header .host {flex-basis:35%}
+    #pb-leitura-v1 > header button {flex:1;padding:10px}
     #pb-leitura-v1 .outline nav {position:fixed;top:64px;right:5vw;width:85vw}
+}
+
+@media(max-width:1000px) {
+    #pb-leitura-v1 > header .host {flex:1 1 45%}
+    #pb-leitura-v1 > header .theme {order:1;flex:1}
+    #pb-leitura-v1 > header button {order:2;white-space:nowrap}
+    #pb-leitura-v1 > header .outline {order:0}
+}
+@media(max-width:570px) {
+    #pb-leitura-v1 > header {padding:6px 10px}
+    #pb-leitura-v1 > header .brand {display:none}
+    #pb-leitura-v1 > header .theme, #pb-leitura-v1 > header button {flex-basis:40%;padding:6px}
+    #pb-leitura-v1 > header button.remember {font-size:12px}
+    #pb-leitura-v1 main :is(h2,h3,h4,sup,li,p,div)[id] {scroll-margin-top:175px}
 }

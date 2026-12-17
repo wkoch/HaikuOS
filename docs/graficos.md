@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.13.0
+# Vídeo e navegação no ProBook 0.14.0
 
 ## Firefox no Haiku
 
@@ -16,28 +16,22 @@ O [servidor](../tools/webtest.py) escuta apenas na interface de loopback da VM i
 
 ### CPU com o artigo parado
 
-A [página de teste](../tools/web.html) apresenta o mesmo artigo em duas situações. Em leitura, o servidor entrega o HTML, espera três segundos e mede a CPU por quatro segundos. O teste interrompe a medição se detectar outro pedido do artigo, do CSS ou do vídeo nesse intervalo. O monitor da VM só clica em **Abrir original** nove segundos depois de reconhecer o botão na tela.
+A [página de teste](../tools/web.html) apresenta o mesmo artigo em duas situações. Em leitura, o servidor entrega o HTML, espera três segundos e mede a CPU por quatro segundos. O teste interrompe a medição se detectar outro pedido do artigo, do CSS ou do vídeo nesse intervalo. O monitor da VM espera nove segundos depois de reconhecer o botão, troca o tema, restaura a seleção automática e clica em **Abrir original**. A troca deve ocorrer sem novo pedido do artigo.
 
 No original, após as amostras de vídeo, o artigo aparece com nove cartões de carregamento, cada um com duas animações CSS. A medição começa três segundos depois e também dura quatro segundos. O teste confere as 18 animações e registra a diferença de uso de CPU em pontos percentuais. A diferença usa os valores anteriores ao arredondamento. Nenhum limite de CPU decide a aprovação.
 
 O cenário mede o custo de manter uma página animada aberta. A página é sintética e as medições ocorrem em momentos diferentes. Um site estático pode apresentar pouca ou nenhuma diferença. A amostra exclui a maior parte do carregamento e não mede rolagem, temperatura nem consumo elétrico.
 
-| Execução em QEMU | CPU da VM em leitura | CPU da VM no original com 18 animações |
-| --- | ---: | ---: |
-| Verificação das duas imagens | 2,4% | 16,0% |
-| Repetição apenas com a imagem experimental em NVMe | 3,0% | 15,2% |
+### Duas execuções da versão 0.14.0
 
-Na segunda execução, depois da amostra em leitura, o ponteiro virtual abriu **Seções** e escolheu o primeiro subtítulo. O Firefox rolou até ele sem outro pedido do artigo. Só depois a automação acionou **Abrir original**.
+As três últimas colunas contam os descartes em 300 quadros por vídeo. A coluna Canvas indica chamadas de animação por segundo.
 
-### Vídeo e Canvas na primeira execução da versão 0.13.0
+| Execução em QEMU | CPU em leitura | CPU no original com 18 animações | Canvas | H.264 | VP9 | AV1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Verificação completa | 3,2% | 14,5% | 60,1 | 0 | 1 | 11 |
+| Uma VM | 3,1% | 13,4% | 60,2 | 0 | 0 | 1 |
 
-Em QEMU com KVM, o Firefox registrou 241 chamadas de animação em 4,01 s, cerca de 60,1 chamadas por segundo. O percentil 95 do intervalo foi 17,10 ms e o maior intervalo foi 17,20 ms. A CPU média da VM durante o Canvas foi 22,5%. O OpenGL do sistema identificou `llvmpipe`. A fila experimental da GPU registrou `submitted=0`.
-
-| Vídeo sintético | Quadros informados | Descartados | CPU média da VM |
-| --- | ---: | ---: | ---: |
-| H.264 | 300 | 0 | 27,0% |
-| VP9 | 300 | 0 | 26,7% |
-| AV1 | 300 | 0 | 28,9% |
+A primeira rodada usou duas VMs em paralelo e capturas periódicas de tela. Na segunda, apenas a VM NVMe experimental estava ativa e o monitor dispensou capturas nos 25 segundos após abrir o original. Duas condições mudaram juntas, então não é possível atribuir uma diferença de desempenho a uma delas. O comando `python3 tools/probook.py verify-browser` repete o segundo cenário em `out/browser-checks/`. A pausa das capturas também passou a valer nas próximas verificações completas. O sistema da VM usou `llvmpipe`.
 
 Os resultados variam com a carga e a CPU do host. São amostras curtas de um sistema virtual. Para comparar execuções, consulte as linhas `video`, `firefox result` e `firefox normal fps` em `out/checks/probook-i2c-nvme.txt`.
 
@@ -60,7 +54,18 @@ O inventário identifica a AMD Renoir `1002:1636`, subsistema HP `103c:8735`. O 
 
 O [porte do Firefox 161](https://github.com/haikuports/haikuports/blob/e739e3070ea3e7fee0b11f358232be2957b2ed09/www-client/firefox/patches/firefox-161.0.patchset#L1986-L1990) não cria um contexto BGL para o compositor da janela. A [fonte de sincronização](https://github.com/haikuports/haikuports/blob/e739e3070ea3e7fee0b11f358232be2957b2ed09/www-client/firefox/patches/firefox-161.0.patchset#L2793-L2795) usa software. O teste de WebGL agora desenha um pixel verde e confere sua leitura dentro do navegador. Mesmo um resultado correto pode vir do processador.
 
-O comando `python3 tools/check_firmware.py` baixa em um diretório temporário os arquivos da [Renoir no linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/amdgpu). A rotina confere o SHA-256 e testa o [leitor de cabeçalhos](../native/RenoirFirmware.h) com as imagens originais, truncadas e alteradas. A estrutura segue a [definição da AMD](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h). Para os dois binários fixados no script, o CRC32 corresponde aos dados desde o byte 32 no SDMA e desde o byte 256 no VCN. A carga útil mede 17.152 bytes no SDMA e 406.976 bytes no VCN. Esses arquivos não entram na imagem nem são carregados na placa.
+## Firmwares da Renoir
+
+A preparação do kit fixa a [versão 20261124 do linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/20261124/amdgpu). O [script de verificação](../tools/check_firmware.py) confere o SHA-256 de cada arquivo e da [licença AMD](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/20261124/LICENSES/LICENSE.amdgpu). Os originais ficam no cache local em `~/.cache/haiku-probook/firmware/`. O pacote `probook_gpu` inclui os dois binários intactos em `/boot/system/data/firmware/probook_gpu/` e o aviso integral em `/boot/system/data/licenses/AMD-Renoir`. A imagem básica não inclui esse pacote.
+
+| Arquivo | Versão no cabeçalho | Carga útil |
+| --- | --- | ---: |
+| `renoir_sdma.bin` | `00000028` | 17.152 bytes |
+| `renoir_vcn.bin` | `08118012` | 406.976 bytes |
+
+O comando `python3 tools/check_firmware.py` exercita o [leitor de cabeçalhos](../native/RenoirFirmware.h) no host com os originais, arquivos trocados, truncados e alterados. A estrutura segue a [definição da AMD](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h). O CRC32 cobre os dados a partir do byte 32 no SDMA e do byte 256 no VCN.
+
+Ao iniciar, o [driver do Haiku](../native/Renoir.cpp) abre os dois caminhos fixos, limita o tamanho, valida cabeçalho, versão e CRC32 e libera a área temporária. Cada versão e tamanho são expostos por uma consulta de diagnóstico. Uma falha deixa os dois valores do arquivo correspondente em zero. O teste funciona também com o adaptador virtual. A linha `gpu_firmware` com `uploaded=0` indica que nenhum firmware foi transferido para o dispositivo. A preparação de comandos SDMA continua separada.
 
 ## Memória no kernel do Haiku
 

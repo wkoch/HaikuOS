@@ -190,7 +190,8 @@ def run():
                 hz = 1000*result['frames']/result['ms']
                 print(f'firefox normal fps={hz:.1f} vm_cpu={load:.1f}% webgl={result["webgl"]}', flush=True)
                 print('firefox normal wasm canvas vp8 OK', flush=True)
-                if (server.requests[:2] != ['/', '/'] or server.requests.count('/remember') != 2
+                if (server.requests[:2] != ['/', '/'] or server.requests.count('/') != 2
+                        or server.requests.count('/remember') != 2
                         or '/site.css' not in server.requests or '/saved' not in server.requests):
                     raise RuntimeError(f'Reader flow incomplete: {server.requests}')
                 print('firefox reader original OK', flush=True)

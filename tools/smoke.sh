@@ -36,6 +36,9 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "gpu memory $size OK"
     grep -Eq '^gpu_staging pages=34 runs=([1-9]|[12][0-9]|3[0-5]) commands=2048 copy=67584 submitted=0$' report.txt
     echo 'gpu staging OK'
+    test -s /system/data/licenses/AMD-Renoir
+    grep -qx 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0' report.txt
+    echo 'gpu firmware OK'
     if ! grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then
         echo "Controlador I2C experimental ausente"
         exit 1
@@ -50,6 +53,7 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     echo "keyboard $typed"
 else
     echo "variant base"
+    test ! -e /system/data/firmware/probook_gpu
     grep -qx 'gpu_pci unavailable' report.txt
     test ! -e /system/bin/firefox-eco
     if grep -a -q AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c; then exit 1; fi

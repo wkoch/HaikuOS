@@ -7,6 +7,9 @@
 #include <frame_buffer_console.h>
 #include <string.h>
 #include <new>
+#include <fcntl.h>
+#include <unistd.h>
+#include "RenoirFirmware.h"
 #include "RenoirStage.h"
 #include "VideoMemory.h"
 
@@ -15,6 +18,50 @@ int32 api_version = B_CUR_DRIVER_API_VERSION;
 static Snapshot sInfo;
 static MemoryCheck sMemory;
 static VideoMemory sVideo;
+static FirmwareCheck sFirmware;
+
+// The driver only inspects the files shipped in its package. No paths, offsets
+// or firmware bytes are accepted via ioctl. Release the scratch mapping even
+// when a file is absent, truncated or has a bad checksum.
+static Microcode CheckImage(Engine engine, uint8* scratch, size_t capacity)
+{
+    const bool sdma = engine == Engine::Sdma;
+    const size_t bytes = 256 + (sdma ? 17152 : 406976);
+    if (bytes > capacity)
+        return {};
+    int fd = open(sdma ? "/boot/system/data/firmware/probook_gpu/renoir_sdma.bin"
+        : "/boot/system/data/firmware/probook_gpu/renoir_vcn.bin", O_RDONLY);
+    if (fd < 0)
+        return {};
+    size_t done = 0;
+    if (lseek(fd, 0, SEEK_END) == (off_t)bytes && lseek(fd, 0, SEEK_SET) == 0) {
+        while (done < bytes) {
+            const ssize_t n = read(fd, scratch+done, bytes-done);
+            if (n <= 0)
+                break;
+            done += n;
+        }
+    }
+    close(fd);
+    Microcode image{};
+    if (done != bytes || !ParseFirmware(engine, scratch, done, image))
+        return {};
+    return image;
+}
+
+static FirmwareCheck CheckFirmware()
+{
+    constexpr size_t bytes = (256+406976+B_PAGE_SIZE-1) & ~(size_t(B_PAGE_SIZE)-1);
+    void* data = nullptr;
+    area_id area = create_area("probook firmware check", &data, B_ANY_KERNEL_ADDRESS,
+        bytes, B_NO_LOCK, B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA);
+    if (area < B_OK)
+        return {};
+    const auto sdma = CheckImage(Engine::Sdma, (uint8*)data, bytes);
+    const auto vcn = CheckImage(Engine::Vcn, (uint8*)data, bytes);
+    delete_area(area);
+    return {sdma.version, sdma.size, vcn.version, vcn.size};
+}
 
 static VideoMemory ReadVideoSize(const pci_info& info, const Snapshot& s,
     const frame_buffer_boot_info* boot)
@@ -96,6 +143,8 @@ static status_t Close(void*) { return B_OK; }
 
 static status_t Control(void*, uint32 op, void* dest, size_t size)
 {
+    if (op == kFirmwareCheck && size == sizeof(sFirmware) && IS_USER_ADDRESS(dest))
+        return user_memcpy(dest, &sFirmware, size);
     if (op == kVideoMemory && size == sizeof(sVideo) && IS_USER_ADDRESS(dest))
         return user_memcpy(dest, &sVideo, size);
     if (op == kMemoryCheck && size == sizeof(sMemory) && IS_USER_ADDRESS(dest))
@@ -113,8 +162,10 @@ extern "C" status_t init_hardware() { return Probe(nullptr); }
 extern "C" status_t init_driver()
 {
     status_t status = Probe(&sInfo);
-    if (status == B_OK)
+    if (status == B_OK) {
+        sFirmware = CheckFirmware();
         CheckMemory();
+    }
     return status;
 }
 extern "C" void uninit_driver() {}

@@ -14,6 +14,10 @@ constexpr uint32_t kVideoMemory = 0x50424733;
 struct VideoMemory {
     uint32_t capacityKiB, visibleKiB;
 };
+constexpr uint32_t kFirmwareCheck = 0x50424734;
+struct FirmwareCheck {
+    uint32_t sdmaVersion, sdmaBytes, vcnVersion, vcnBytes;
+};
 constexpr const char* kNode = "misc/probook_gpu";
 
 // No physical addresses or mapping handles cross the driver boundary.

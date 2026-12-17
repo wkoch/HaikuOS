@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 let request, message, removed, stream;
 let reloads = 0;
 const prefs = {};
+const applied = [];
 const tab = {id:7, url:'https://site.example/one#chapter'};
 const popup = {url:'moz-extension://local/popup.html'};
 global.browser = {
@@ -15,6 +16,13 @@ global.browser = {
         remove: async key => delete prefs[key],
     }},
     tabs:{
+        sendMessage: async (id, msg, target) => {
+            assert.equal(id,tab.id);
+            assert.equal(msg.url,tab.url.split('#')[0]);
+            assert.equal(msg.action,'applyTheme');
+            assert.equal(target.frameId,0);
+            applied.push(msg.mode);
+        },
         query: async () => [tab],
         reload: async id => { assert.equal(id,tab.id); ++reloads; },
         onRemoved:{addListener: fn => { removed = fn; }},
@@ -85,11 +93,41 @@ async function navigate(change = {}, data = Buffer.from('café','latin1')) {
     assert.equal(await navigate({url:'https://other.example/one'}),'auto café');
     await message({action:'save',mode:'resume'},popup);
     assert.equal(await navigate(),'resume café');
+    const before = reloads;
     await message({action:'save',mode:'auto'},popup);
+    assert.deepEqual(applied,['auto']);
+    assert.deepEqual(prefs,{});
+    assert.deepEqual(await message({action:'save',mode:'shop'},page), {saved:true});
+    assert.equal(await navigate(),'shop café');
+    assert.deepEqual(await message({action:'save',mode:'auto'},page), {saved:true});
+    assert.equal(reloads,before);
     assert.deepEqual(prefs,{});
     assert.equal(await navigate(),'auto café');
     await message({action:'toggle'},popup);
     removed(tab.id);
     assert.equal(await navigate(),'auto café');
+    const utf = {responseHeaders:[
+        {name:'Content-Type',value:'text/html'}, {name:'X-Frame-Options',value:'DENY'}]};
+    const long = 'a'.repeat(1023)+'🙂'+'ção';
+    assert.equal(await navigate(utf,Buffer.from(long)), 'auto '+long);
+    const meta = '<meta charset="windows-1252">olá';
+    assert.equal(await navigate(utf,Buffer.from(meta,'latin1')),'auto '+meta);
+    const empty = Buffer.alloc(0);
+    assert.equal(await navigate(utf,empty),'auto ');
+    const whole = Buffer.alloc(3*1024*1024,97);
+    assert.equal((await navigate(utf,whole)).length,whole.length+5);
     assert.match(await navigate({},Buffer.alloc(3*1024*1024+1)), /Prévia indisponível/);
+    const late = async () => {
+        await request({...utf,tabId:tab.id,url:tab.url,method:'GET',statusCode:200});
+        stream.ondata({data:Buffer.from('delayed')});
+        return stream;
+    };
+    const stale = await late();
+    assert.equal(await navigate({url:'https://other.example/'}),'auto café');
+    stale.onstop();
+    assert.equal((await message({action:'state'},popup)).reading,false);
+    const closed = await late();
+    removed(tab.id);
+    closed.onstop();
+    assert.equal((await message({action:'state'},popup)).reading,false);
 })().catch(error => { console.error(error); process.exitCode = 1; });

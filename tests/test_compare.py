@@ -17,6 +17,12 @@ class Comparison(unittest.TestCase):
         self.assertFalse(list(gpu_status(row.replace('262144', '900000'))))
         self.assertFalse(list(gpu_status(row+' extra')))
 
+    def test_firmware_report(self):
+        sample = 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0'
+        self.assertIn('verificados', next(gpu_status(sample)))
+        for bad in ('gpu_firmware unavailable', sample.replace('17152', '0'), sample+' extra'):
+            self.assertIn('incompleta', next(gpu_status(bad)))
+
     def test_gpu_preparation(self):
         record = 'gpu_staging pages=34 runs=35 commands=1024 copy=65536 submitted=0'
         batch = record.replace('commands=1024 copy=65536', 'commands=2048 copy=67584')

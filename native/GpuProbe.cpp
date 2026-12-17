@@ -47,6 +47,12 @@ int main(int argc, char** argv)
             printf("gpu_memory capacity_kib=%u visible_kib=%u\n", video.capacityKiB, video.visibleKiB);
         else
             puts("gpu_memory unavailable");
+        ProBookGPU::FirmwareCheck fw{};
+        if (ioctl(fd, ProBookGPU::kFirmwareCheck, &fw, sizeof(fw)) == 0)
+            printf("gpu_firmware sdma=%08x bytes=%u vcn=%08x bytes=%u uploaded=0\n",
+                fw.sdmaVersion, fw.sdmaBytes, fw.vcnVersion, fw.vcnBytes);
+        else
+            puts("gpu_firmware unavailable");
         ProBookGPU::MemoryCheck m{};
         if (ioctl(fd, ProBookGPU::kMemoryCheck, &m, sizeof(m)) == 0 && m.mappedPages)
             printf("gpu_staging pages=%u runs=%u commands=%u copy=%u submitted=0\n",

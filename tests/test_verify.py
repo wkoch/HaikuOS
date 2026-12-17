@@ -8,6 +8,16 @@ from tools import verify
 
 
 class BootResults(unittest.TestCase):
+    def test_isolated_browser_preserves_full_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with patch.object(verify, 'boot') as boot, patch.object(verify, 'check_artifacts') as check:
+                verify.run({}, out/'cache', out, browser_only=True)
+                boot.assert_called_once_with(out/'media'/'probook-i2c.img', 'nvme',
+                                             out/'cache', out/'browser-checks')
+                self.assertEqual(check.call_count, 2)
+                self.assertFalse((out/'checks').exists())
+
     def test_failed_boot_does_not_look_like_previous_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -38,10 +48,10 @@ class BootResults(unittest.TestCase):
                 'firefox reader idle OK\nfirefox reader original OK\nfirefox reader saved OK\n'
                 'firefox normal motion OK\n'
                 'firefox normal texture OK\n'
-                'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
+                'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu firmware OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
                 + text)
         verify.check_status(text, 'nvme', True)
-        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
+        for key in ('gpu aperture OK', 'gpu staging OK', 'gpu firmware OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
         usb = text.replace('/nvme/', '/usb/').replace('32768', '16384')

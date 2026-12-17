@@ -38,6 +38,10 @@ def gpu_status(report):
             damage = ' e duas regiões de 16 × 16' if memory[2].startswith('commands=2048') else ''
             yield (f'Preparação SDMA  34 páginas, {memory[1]} trechos físicos na área de teste, '
                    f'cópia de 64 KiB{damage} preparada sem envio à GPU')
+        if line == 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0':
+            yield 'Firmware Radeon  SDMA e VCN verificados no Haiku, sem envio à GPU'
+        elif line.startswith('gpu_firmware '):
+            yield 'Verificação dos firmwares Radeon incompleta'
         if line == 'gpu_staging unavailable':
             yield 'Preparação de memória da GPU indisponível'
         if re.match(r'gpu_renderer (?:llvmpipe|softpipe|swrast)\b', line, re.I):

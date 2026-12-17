@@ -42,7 +42,7 @@ def check_status(text, bus, experimental):
             or f'variant {variant}' not in lines
             or 'abnt2 açãoé-=' not in lines
             or 'gl pixel OK' not in lines
-            or (experimental and not {'gpu aperture OK', 'gpu staging OK', f'gpu memory {vram} OK'} <= set(lines))
+            or (experimental and not {'gpu aperture OK', 'gpu staging OK', 'gpu firmware OK', f'gpu memory {vram} OK'} <= set(lines))
             or (experimental and bus == 'nvme' and not
                 ({f'firefox normal {checks} OK'
                   for checks in ('wasm canvas vp8', 'webgl h264 vp9 av1', 'texture', 'motion')}
@@ -64,7 +64,7 @@ def keyboard_test(work):
 
 
 def reader_test(monitor, work, results, label, vm):
-    """Two real clicks on the rendered pages. Identify the solid button fill."""
+    """Switch the article theme, restore automatic mode and exercise both actions."""
     with media.tablet(work) as (execute, width, height):
         for step, color in [('blog', '934627'), ('news', 'a02824')]:
             pixel = bytes.fromhex(color)
@@ -83,11 +83,33 @@ def reader_test(monitor, work, results, label, vm):
                         x += 48
                     # The guest samples the stationary article before this click.
                     time.sleep(9 if step == 'blog' else .8)
+                    if step == 'blog':
+                        # The picker is the first focusable element. Check a real
+                        # paint in each theme at the original button position.
+                        media.key(monitor, 'tab')
+                        for key, style, accent in [('end', 'text', '09665d'),
+                                                   ('home', 'auto', color)]:
+                            media.key(monitor, key)
+                            shot = results / f'{label}-{style}.ppm'
+                            for _ in range(10):
+                                time.sleep(.35)
+                                pixels = media.capture(monitor, work, shot)
+                                row = (width*(y+5)+x-32)*3
+                                if bytes.fromhex(accent)*32 in pixels[row:row+240]:
+                                    break
+                            else:
+                                raise RuntimeError(f'Tema {style} não apareceu no Firefox')
+                            print(label, 'tema', style, flush=True)
                     media.tap(execute,x,y+17,width,height)
                     # Leave the button so :hover cannot darken the next page.
                     execute('input-send-event', events=[
                         {'type': 'abs', 'data': {'axis': 'y', 'value': 15000}}])
                     print(label, step, 'clique', x, y+17, flush=True)
+                    if step == 'blog':
+                        # The next action appears only after three 5 s clips,
+                        # a 3 s settle, 4 s of CSS and 4 s of Canvas. Stop
+                        # copying 4K screenshots while the videos play.
+                        time.sleep(25)
                     break
                 time.sleep(1)
             else:
@@ -235,12 +257,17 @@ def _boot(image, bus, cache, results, failed):
         print(f'{label} OK', flush=True)
 
 
-def run(lock, cache, out):
+def run(lock, cache, out, browser_only=False):
     directory = out / 'media'
     cache.mkdir(exist_ok=True, parents=True)
     check_artifacts(directory, lock)
-    results = out / 'checks'
+    results = out / ('browser-checks' if browser_only else 'checks')
     results.mkdir(exist_ok=True)
+    if browser_only:
+        boot(directory / 'probook-i2c.img', 'nvme', cache, results)
+        check_artifacts(directory, lock)
+        print('Navegador verificado em VM isolada. Relatório em', results)
+        return
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         tests = [pool.submit(boot, directory / name, bus, cache, results)
                  for name in ('probook-i2c.img', 'probook.img') for bus in ('usb', 'nvme')]

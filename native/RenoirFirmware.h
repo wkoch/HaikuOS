@@ -25,8 +25,11 @@ inline bool ParseFirmware(Engine engine, const uint8_t* data, size_t size, Micro
     result = {};
     const bool sdma = engine == Engine::Sdma;
     const uint32_t header = sdma ? 48 : 32;
-    if (!data || size < header || size != Little32(data) || Little32(data+4) != header
+    if ((!sdma && engine != Engine::Vcn) || !data || size < header || size != Little32(data) || Little32(data+4) != header
         || Little32(data+8) != 1 || Little32(data+12) != (sdma ? 0x10004u : 0x20002u))
+        return false;
+    if (Little32(data+16) != (sdma ? 0x28u : 0x08118012u)
+        || Little32(data+28) != (sdma ? 0xf76abab2u : 0xcb323368u))
         return false;
     const uint32_t length = Little32(data+20);
     const uint32_t offset = Little32(data+24);

@@ -2,6 +2,7 @@
 
 const pageOnce = new Map();
 const reading = new Map();
+const pending = new Map();
 const targets = {urls:['https://*/*','http://*/*'],types:['main_frame']};
 const maxBytes = 3 * 1024 * 1024;
 const key = url => 'site:' + new URL(url).hostname;
@@ -13,47 +14,87 @@ async function setting(url) {
     return modes.includes(value) ? value : 'auto';
 }
 
+// Keep only the first KiB for charset detection. Feed subsequent chunks
+// directly to a streaming decoder, including split multibyte characters.
+function htmlStream(type) {
+    let prefix = new Uint8Array(1024);
+    let bytes = 0, used = 0, decoder, text = '';
+    function start() {
+        const first = prefix.subarray(0,used);
+        const probe = new TextDecoder().decode(first);
+        const name = /charset\s*=\s*["']?([\w.-]+)/i.exec(type)?.[1]
+            || /<meta\b[^>]*charset\s*=\s*["']?([\w.-]+)/i.exec(probe)?.[1] || 'utf-8';
+        try { decoder = new TextDecoder(name); }
+        catch { decoder = new TextDecoder(); }
+        text = decoder.decode(first,{stream:true});
+        prefix = null;
+    }
+    return {
+        push(data) {
+            if (bytes > maxBytes) return;
+            bytes += data.byteLength;
+            if (bytes > maxBytes) {
+                text = '';
+                decoder = prefix = null;
+                return;
+            }
+            let chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (!decoder) {
+                const take = Math.min(prefix.length-used,chunk.length);
+                prefix.set(chunk.subarray(0,take),used);
+                used += take;
+                if (used < prefix.length) return;
+                start();
+                chunk = chunk.subarray(take);
+            }
+            text += decoder.decode(chunk,{stream:true});
+        },
+        finish() {
+            if (bytes > maxBytes) throw Error('size');
+            if (!decoder) start();
+            const result = text + decoder.decode();
+            text = '';
+            return result;
+        },
+    };
+}
+
 // The regular browser makes the GET. Intercept only the final HTML body,
 // retaining the URL, redirects, cookies and HTTP security headers.
 async function response(event) {
     const {tabId, method, statusCode, url, responseHeaders: headers} = event;
     if (tabId < 0) return;
-    reading.delete(tabId);
     const once = pageOnce.get(tabId);
     pageOnce.delete(tabId);
     if (method !== 'GET' || statusCode !== 200 || event.incognito) return;
     const header = name => headers.find(h => h.name.toLowerCase() === name)?.value || '';
     const type = header('content-type');
     if (!/^text\/html(?:;|$)/i.test(type) || /attachment/i.test(header('content-disposition'))) return;
+    reading.delete(tabId);
+    pending.set(tabId,event);
     const mode = once?.url === canonical(url) && once.expires > Date.now() ? once.mode : await setting(url);
-    if (mode === 'original') return;
+    if (pending.get(tabId) !== event) return;
+    if (mode === 'original') {
+        pending.delete(tabId);
+        return;
+    }
     const filter = browser.webRequest.filterResponseData(event.requestId);
-    let bytes = 0, chunks = [];
-    filter.ondata = ({data}) => {
-        bytes += data.byteLength;
-        if (bytes <= maxBytes) chunks.push(new Uint8Array(data));
-        else chunks = [];
-    };
+    const stream = htmlStream(type);
+    filter.ondata = ({data}) => stream.push(data);
     filter.onstop = () => {
         try {
-            const content = new Uint8Array(bytes <= maxBytes ? bytes : 0);
-            let at = 0;
-            for (const chunk of chunks) { content.set(chunk,at); at += chunk.length; }
-            const probe = new TextDecoder().decode(content.subarray(0,1024));
-            const charset = /charset\s*=\s*["']?([\w.-]+)/i.exec(type)?.[1]
-                || /<meta\b[^>]*charset\s*=\s*["']?([\w.-]+)/i.exec(probe)?.[1] || 'utf-8';
+            if (pending.get(tabId) !== event) return;
+            pending.delete(tabId);
             let markup;
-            try {
-                if (bytes > maxBytes) throw Error('size');
-                markup = Reader.render(new TextDecoder(charset).decode(content), url, mode);
-            } catch {
-                markup = Reader.render('<h1>Prévia indisponível</h1>',url,'text');
-            }
-            reading.set(tabId,canonical(url));
+            try { markup = Reader.render(stream.finish(), url, mode); }
+            catch { markup = Reader.render('<h1>Prévia indisponível</h1>',url,'text'); }
             filter.write(new TextEncoder().encode(markup));
+            reading.set(tabId,canonical(url));
         } finally { filter.close(); }
     };
-    filter.onerror = () => { chunks = []; };
+    filter.onerror = () => {
+        if (pending.get(tabId) === event) pending.delete(tabId);
+    };
     const keep = headers.filter(h => !['content-length','content-type','refresh','link','cache-control']
         .includes(h.name.toLowerCase()));
     keep.push({name:'Content-Type',value:'text/html; charset=UTF-8'},
@@ -62,7 +103,7 @@ async function response(event) {
     return {responseHeaders:keep};
 }
 browser.webRequest.onHeadersReceived.addListener(response,targets,['blocking','responseHeaders']);
-browser.tabs.onRemoved.addListener(id => { pageOnce.delete(id); reading.delete(id); });
+browser.tabs.onRemoved.addListener(id => { pageOnce.delete(id); reading.delete(id); pending.delete(id); });
 
 browser.runtime.onMessage.addListener(async (msg, sender) => {
     const popup = sender.url === browser.runtime.getURL('popup.html');
@@ -76,6 +117,10 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
     if (msg.action === 'save' && modes.includes(msg.mode)) {
         if (msg.mode === 'auto') await browser.storage.local.remove(key(url));
         else await browser.storage.local.set({[key(url)]:msg.mode});
+        if (inReader && msg.mode !== 'original') {
+            if (popup) await browser.tabs.sendMessage(tab.id, {action:'applyTheme',url,mode:msg.mode}, {frameId:0});
+            return {saved:true};
+        }
     } else if (msg.action === 'toggle') {
         pageOnce.set(tab.id,{url,mode:inReader?'original':'auto',expires:Date.now()+15000});
     } else return;
