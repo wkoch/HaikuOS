@@ -1,6 +1,7 @@
 // Replay the actual encoded words on the CPU. Decode the PTEs independently
 // of FlatTable::Translate, including a physical discontinuity every 4 KiB.
 #include "RenoirStage.h"
+#include "RenoirDma.h"
 #include "VideoMemory.h"
 #include <algorithm>
 #include <cassert>
@@ -57,6 +58,55 @@ static void Replay(FullHD& s, unsigned batch)
         assert(!words[i]);
 }
 
+static void DmaTable(FullHD& s)
+{
+    using Root = decltype(s.table);
+    auto root = std::make_unique<Root>();
+    auto identity = [](uint64_t n) { return n; };
+    constexpr uint64_t physical = kLimit-sizeof(Root);
+    static_assert(sizeof(Root) == 32768);
+    assert(DMA::Identity(0xfffff000,4096,UINT32_MAX,identity));
+    assert(!DMA::Identity(0xfffff000,4097,UINT32_MAX,identity));
+    assert(!DMA::Identity(0x100000000ULL,1,UINT32_MAX,identity));
+    assert(!DMA::Identity(0x1000,0,UINT32_MAX,identity));
+    assert(!DMA::Identity(UINT64_MAX,2,UINT64_MAX,identity));
+    for (uint64_t bad : {physical+1,physical+4096,s.pages[0],s.pages[4059]})
+        assert(!DMA::BuildTable(s,bad,*root,identity));
+    for (uint64_t bad : {physical, physical+32767, s.pages[12], s.pages[4059]+4095})
+        assert(!DMA::BuildTable(s,physical,*root,[bad](uint64_t a){ return a == bad ? 0 : a; }));
+    for (unsigned slot : {0,1,3,5,511,512,2030,2031,4055,4095}) {
+        s.table.entries[slot] ^= kWrite;
+        assert(!DMA::BuildTable(s,physical,*root,identity));
+        s.table.entries[slot] ^= kWrite;
+    }
+    assert(DMA::BuildTable(s,physical,*root,identity));
+    assert(memcmp(root.get(),&s.table,sizeof(Root)) == 0);
+    for (unsigned i = 0; i < 2025; ++i) {
+        auto copy = DMA::PageCopy(s,*root,s.stream+(i<1024 ? 0 : 7),(i%1024)*4096);
+        assert(copy.from == s.pages[10+i] && copy.to == s.pages[2035+i] && copy.bytes == 4096);
+    }
+    for (unsigned i = 0; i < 32; ++i) {
+        auto copy = DMA::PageCopy(s,*root,s.stream+256+7*i);
+        unsigned off = i < 16 ? i*7680 : (1048+i)*7680+7616;
+        assert(copy.from == s.pages[10+off/4096]+off%4096);
+        assert(copy.to == s.pages[2035+off/4096]+off%4096 && copy.bytes == 64);
+    }
+    assert(!DMA::PageCopy(s,*root,s.stream,1).bytes);
+    assert(!DMA::PageCopy(s,*root,s.stream,4194304).bytes);
+    assert(!DMA::PageCopy(s,*root,s.stream+14).bytes); // fence
+    for (unsigned i : {0,1,2,3,4,5,6}) {
+        uint32_t packet[7];
+        memcpy(packet,s.stream,sizeof(packet));
+        packet[i] = UINT32_MAX;
+        assert(!DMA::PageCopy(s,*root,packet).bytes);
+    }
+    root->entries[5] |= kWrite;
+    assert(!DMA::PageCopy(s,*root,s.stream).bytes);
+    root->entries[5] = s.table.entries[5];
+    root->entries[2031] = root->entries[3]; // writable, but belongs to the fence
+    assert(!DMA::PageCopy(s,*root,s.stream).bytes);
+}
+
 int main()
 {
     const auto base = TrialBase({524288,262144}, 256, 287);
@@ -79,6 +129,7 @@ int main()
     }
     ranges.back() = {top-4059*8192,4096};
     assert(s.Prepare(ranges.data(),ranges.size(),m));
+    DmaTable(s);
     assert(m.mappedPages == 4052 && m.physicalRuns == 4060);
     assert(m.copyBytes == 8296448 && m.commandBytes == 2048);
     for (unsigned i : {0,2,4,2030,4056,4095})

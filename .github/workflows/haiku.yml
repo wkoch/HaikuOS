@@ -61,6 +61,7 @@ jobs:
           python3 tools/probook.py images
           python3 tools/probook.py verify
           echo '### Imagens inicializadas por USB e NVMe em QEMU' >> "$GITHUB_STEP_SUMMARY"
+          echo 'O dispositivo virtual QEMU EDU completou 20 transferências DMA. A tabela de 32 KiB e as cópias de pixels passaram na comparação byte a byte.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Os testes virtuais não validam o hardware físico do notebook.' >> "$GITHUB_STEP_SUMMARY"
           (cd out/media && sha256sum *.hpkg > HPKG-SHA256SUMS)
       - name: Guardar pacotes verificados por sete dias

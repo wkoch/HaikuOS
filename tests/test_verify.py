@@ -45,13 +45,18 @@ class BootResults(unittest.TestCase):
     def test_input_is_required(self):
         text = 'boot /dev/disk/nvme/0/0\nvariant i2c\nkeyboard Ação\nabnt2 açãoé-=\nPROBOOK_SMOKE_OK\n'
         full = 'gpu_fullhd pages=4052 runs=4060 commands=2048 copy=8296448 submitted=0\n'
-        text = full + ('firefox normal webgl h264 vp9 av1 OK\n'
+        table = 'gpu_table contiguous=32768 identity_pages=4060 installed=0\n'
+        text = full + table + ('firefox normal webgl h264 vp9 av1 OK\n'
                 'firefox reader idle OK\nfirefox reader original OK\nfirefox reader saved OK\n'
                 'firefox normal motion OK\n'
                 'firefox normal texture OK\n'
                 'gl pixel OK\ngpu aperture OK\ngpu staging OK\ngpu fullhd OK\ngpu firmware OK\ngpu memory 32768 OK\nfirefox normal wasm canvas vp8 OK\n'
                 + text)
         verify.check_status(text, 'nvme', True)
+        for invalid in ('', table*2, table.replace('installed=0', 'installed=1'),
+                        table.replace('4060','4059'), table.replace('32768','4096')):
+            with self.assertRaises(RuntimeError):
+                verify.check_status(text.replace(table, invalid), 'nvme', True)
         for invalid in ('', full*2, full.replace('4060', '4061'), full.replace('4060', '0'),
                         full.replace('submitted=0', 'submitted=1'), full.replace('8296448', '8294400')):
             with self.assertRaises(RuntimeError):
@@ -59,7 +64,7 @@ class BootResults(unittest.TestCase):
         for key in ('gpu aperture OK', 'gpu staging OK', 'gpu fullhd OK', 'gpu firmware OK', 'gpu memory', 'texture OK', 'motion OK', 'reader idle', 'reader original', 'reader saved', 'gl pixel OK', 'firefox normal'):
             with self.assertRaises(RuntimeError):
                 verify.check_status(text.replace(key, ''), 'nvme', True)
-        usb = text.replace('/nvme/', '/usb/').replace('32768', '16384')
+        usb = text.replace('/nvme/', '/usb/').replace('memory 32768', 'memory 16384')
         with self.assertRaises(RuntimeError):
             verify.check_status(usb, 'usb', True)
         verify.check_status(usb.replace('PROBOOK_SMOKE_OK', 'hda flat sent\npanel history OK\nPROBOOK_SMOKE_OK'),
@@ -70,6 +75,17 @@ class BootResults(unittest.TestCase):
 
 
 class Media(unittest.TestCase):
+    def test_dma_build(self):
+        record = 'edu dma table=32768 bytes=4096 partial=64 transfers=20 pixels=ok\n'
+        verify.media.check_builder(record+'PROBOOK_OK\n')
+        for bad in ('', record*2, record.replace('20 pixels', '19 pixels'),
+                    record.replace('32768', '4096'), record+'bin/probook_edu\n'):
+            with self.assertRaises(RuntimeError):
+                verify.media.check_builder(bad+'PROBOOK_OK\n')
+        for invalid in ('', record, record+'NOT_PROBOOK_OK'):
+            with self.assertRaises(RuntimeError):
+                verify.media.check_builder(invalid)
+
     def test_new_build_has_no_stale_packages(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)

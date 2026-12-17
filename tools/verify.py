@@ -41,6 +41,9 @@ def check_status(text, bus, experimental):
     if experimental:
         match = re.fullmatch(r'gpu_fullhd pages=4052 runs=([1-9][0-9]{0,3}) '
                              r'commands=2048 copy=8296448 submitted=0', full[0]) if len(full) == 1 else None
+        tables = [line for line in lines if line.startswith('gpu_table ')]
+        if tables != ['gpu_table contiguous=32768 identity_pages=4060 installed=0']:
+            raise RuntimeError('Tabela de páginas ausente, duplicada ou inválida')
         if not match or int(match[1]) > 4060:
             raise RuntimeError('Resultado Full HD ausente, duplicado ou inválido')
     if (not lines or lines[-1] != 'PROBOOK_SMOKE_OK'

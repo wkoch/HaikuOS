@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.15.0
+# Vídeo e navegação no ProBook 0.16.0
 
 ## Firefox no Haiku
 
@@ -100,6 +100,22 @@ Na imagem experimental, `probook-gpu --full-hd` solicita o ensaio maior. O kerne
 - O [teste do host](../tests/fullhd.cpp) decodifica as entradas e os comandos separadamente. Ele simula a execução na CPU com 4.060 páginas físicas intercaladas em ordem inversa, confere os dois quadros byte por byte e verifica a confirmação de cada lote.
 
 Na verificação da versão 0.15.0, o kernel do Haiku encontrou 3.228 trechos físicos no boot por USB virtual e 3.168 no NVMe virtual. Ambos prepararam os mesmos 2.048 bytes de comandos. A automação exige que a contagem de trechos esteja entre 1 e 4.060.
+
+### DMA no QEMU
+
+Na versão 0.16.0, o [código de alocação do kernel](../native/PinnedFrame.h) mantém as páginas dos quadros fixas durante o teste e reserva uma segunda área de 32 KiB com [memória fisicamente contígua](https://github.com/haiku/haiku/blob/16b0cccfee3b22b47cbfbae125d6c5e2bfb3d100/headers/os/kernel/OS.h#L71-L77). A consulta ao mapa físico precisa devolver exatamente um trecho para essa área. A [rotina de verificação](../native/RenoirDma.h) confere os extremos de cada página com `pci_ram_address`, rejeita sobreposições com a nova tabela e reconstrói as 4.096 entradas, inclusive as de proteção. A [implementação do Haiku em x86_64](https://github.com/haiku/haiku/blob/16b0cccfee3b22b47cbfbae125d6c5e2bfb3d100/src/add-ons/kernel/bus_managers/pci/pci.cpp#L128-L141) devolve o próprio endereço. Essa conferência sozinha não demonstra que um dispositivo consegue acessar as páginas.
+
+Durante a compilação, o [driver de teste](../native/Edu.cpp) usa o [dispositivo PCI EDU do QEMU](https://www.qemu.org/docs/master/specs/edu.html) com máscara de 32 bits e páginas abaixo de 4 GiB. O Haiku interpreta os pacotes SDMA e solicita transferências lineares ao EDU. O dispositivo virtual tem um buffer de 4 KiB e não interpreta comandos da AMD.
+
+| Dados | Transferências PCI | Verificação no Haiku |
+|---|---:|---|
+| Tabela contígua de 32 KiB | 16 | Oito idas e voltas de 4 KiB, com comparação de cada byte |
+| Última página do quadro | 2 | Cópia de 4.096 bytes e conferência dos demais pixels |
+| Final da última linha | 2 | Novo padrão nos últimos 64 bytes e preservação do restante |
+
+O teste verifica cada byte dos dois quadros após cada cópia de pixels. Só os trechos indicados na tabela passam pelo dispositivo. O [teste completo na CPU](../tests/fullhd.cpp) continua conferindo a cópia de todas as páginas e as duas regiões modificadas.
+
+O módulo EDU fica na VM descartável de compilação e não faz parte dos pacotes. Nas imagens finais o ensaio sob demanda termina depois de montar a tabela. `installed=0` indica que ela não foi instalada na GPU. Os endereços permanecem no kernel.
 
 **Limite atual.** Os endereços físicos da CPU servem para ensaiar a montagem da tabela. Um endereço de DMA pode depender da tradução da IOMMU. A janela de endereços da simulação é fictícia e nenhuma tabela é instalada na Radeon. Para usar a GPU ainda é preciso inicializar o dispositivo, carregar o firmware, estabelecer os mapeamentos de DMA, conectar a fila ao hardware e implementar sincronização e recuperação de falhas. Transferir pixels por SDMA é uma etapa separada da composição do navegador e da decodificação de vídeo. O pacote instalado não expõe envio de comandos, escrita de registradores ou acesso direto à memória de vídeo.
 

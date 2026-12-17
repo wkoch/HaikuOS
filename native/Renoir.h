@@ -23,6 +23,11 @@ constexpr uint32_t kLayout = 0x50424736;
 struct LayoutCheck {
     uint32_t windowMiB, relocated;
 };
+constexpr uint32_t kDmaCheck = 0x50424737;
+struct DmaCheck {
+    MemoryCheck frame;
+    uint32_t contiguousBytes, identityPages;
+};
 constexpr const char* kNode = "misc/probook_gpu";
 
 // No physical addresses or mapping handles cross the driver boundary.

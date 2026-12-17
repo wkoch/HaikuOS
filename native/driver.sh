@@ -19,6 +19,10 @@ compile_module() {
         "$@" "$lib/_KERNEL_" -lgcc \
         "$(gcc -print-file-name=crtendS.o)" -o "$name.bin"
 }
+if [[ ${1:-} == --edu ]]; then
+    compile_module probook_edu -DPROBOOK_TEST_VM Edu.cpp
+    exit
+fi
 compile_module i2c_hid i2c_hid/*.cpp hid_shared/*.cpp
 compile_module pch_i2c -iquote acpica -iquote acpica/platform pch/*.cpp
 compile_module probook_gpu Renoir.cpp

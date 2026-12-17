@@ -10,7 +10,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "RenoirFirmware.h"
-#include "RenoirStage.h"
+#include "PinnedFrame.h"
 #include "VideoMemory.h"
 
 using namespace ProBookGPU;
@@ -105,34 +105,22 @@ static uint64_t ReadLayout(const pci_info& info, const Snapshot& s)
     return TrialBase(sVideo, first, last);
 }
 
-// Fixed sizes only. Keep even the worst-case scatter list off the kernel stack.
-template<class Job>
-static status_t PrepareFrame(uint64_t base, MemoryCheck& result)
+static status_t FullFrame()
 {
-    static_assert(B_PAGE_SIZE == Job::kPage, "requires 4 KiB pages");
-    static_assert(sizeof(Job) % alignof(physical_entry) == 0, "unaligned map");
-    constexpr size_t used = sizeof(Job) + Job::kBacking*sizeof(physical_entry);
-    constexpr size_t bytes = (used+B_PAGE_SIZE-1) & ~(size_t(B_PAGE_SIZE)-1);
-    void* data = nullptr;
-    result = {};
-    area_id area = create_area("probook gpu staging", &data, B_ANY_KERNEL_ADDRESS,
-        bytes, B_FULL_LOCK, B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA);
-    if (area < B_OK)
-        return area;
-    Job* stage = new(data) Job(base);
-    physical_entry* ranges = (physical_entry*)((uint8*)data+sizeof(Job));
-    uint32 count = Job::kBacking;
-    status_t status = get_memory_map_etc(B_CURRENT_TEAM, data, Job::kBacking*Job::kPage,
-        ranges, &count);
-    if (status == B_OK && (count > Job::kBacking || !stage->Prepare(ranges, count, result)))
-        status = B_BAD_DATA;
-    stage->~Job();
-    delete_area(area);
+    pci_module_info* pci = nullptr;
+    status_t status = get_module(B_PCI_MODULE_NAME, (module_info**)&pci);
+    if (status != B_OK)
+        return status;
+    status = WithFrame<FullHD>(sTrialBase, B_FULL_LOCK, sFull,
+        [pci](const FullHD& s) {
+            return WithTable(s, pci, [](const auto&, uint64_t) { return B_OK; });
+        });
+    put_module(B_PCI_MODULE_NAME);
     return status;
 }
 
 // Do not allocate two frames at boot or during automatic report collection.
-static status_t FullCheck(void* dest)
+static status_t FullCheck(void* dest, bool details)
 {
     static_assert(FullHD::kWindow == kTrialWindow, "window size");
     if (!sTrialBase)
@@ -141,10 +129,14 @@ static status_t FullCheck(void* dest)
     if (state == 1)
         return B_BUSY;
     if (state == 0) {
-        status_t status = PrepareFrame<FullHD>(sTrialBase, sFull);
+        status_t status = FullFrame();
         atomic_set(&sFullState, status == B_OK ? 2 : 0);
         if (status != B_OK)
             return status;
+    }
+    if (details) {
+        DmaCheck check{sFull, sizeof(FullHD::table), FullHD::kBacking};
+        return user_memcpy(dest, &check, sizeof(check));
     }
     return user_memcpy(dest, &sFull, sizeof(sFull));
 }
@@ -190,7 +182,9 @@ static status_t Close(void*) { return B_OK; }
 static status_t Control(void*, uint32 op, void* dest, size_t size)
 {
     if (op == kFullHD && size == sizeof(sFull) && IS_USER_ADDRESS(dest))
-        return FullCheck(dest);
+        return FullCheck(dest, false);
+    if (op == kDmaCheck && size == sizeof(DmaCheck) && IS_USER_ADDRESS(dest))
+        return FullCheck(dest, true);
     if (op == kLayout && size == sizeof(LayoutCheck) && IS_USER_ADDRESS(dest)) {
         LayoutCheck layout{sTrialBase ? 16u : 0u, sTrialBase && sTrialBase != kTrialBase};
         return user_memcpy(dest, &layout, sizeof(layout));
@@ -216,7 +210,8 @@ extern "C" status_t init_driver()
     status_t status = Probe(&sInfo);
     if (status == B_OK) {
         sFirmware = CheckFirmware();
-        PrepareFrame<Stage>(sTrialBase ? sTrialBase : Stage::kBase, sMemory);
+        WithFrame<Stage>(sTrialBase ? sTrialBase : Stage::kBase, B_FULL_LOCK,
+            sMemory, [](const Stage&) { return B_OK; });
     }
     return status;
 }

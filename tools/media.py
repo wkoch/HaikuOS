@@ -171,8 +171,23 @@ def save_media(artifacts, manifest, out):
         print('Mídia anterior preservada em', previous)
 
 
+def check_builder(log):
+    """Require the in-guest DMA result before replacing the last working media."""
+    records = [line for line in log.splitlines() if line.startswith('edu ')]
+    if log.rstrip().splitlines()[-1:] != ['PROBOOK_OK']:
+        raise RuntimeError(log[-1800:])
+    if records != ['edu dma table=32768 bytes=4096 partial=64 transfers=20 pixels=ok']:
+        raise RuntimeError('Resultado DMA do QEMU EDU ausente, duplicado ou incompleto')
+    if 'probook_edu' in log:
+        raise RuntimeError('Driver exclusivo da VM encontrado na listagem de pacotes')
+
+
 def build(base, kit, cache, out):
     firmware, mcopy = tools(cache)
+    edu = subprocess.run(['qemu-system-x86_64', '-device', 'edu,help'],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if edu.returncode or 'dma_mask' not in edu.stdout:
+        raise RuntimeError('Instale QEMU x86_64 com suporte ao dispositivo PCI EDU e dma_mask.')
     # QEMU only sees four newly created regular files, never host disks.
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         work = Path(tmp)
@@ -191,6 +206,7 @@ def build(base, kit, cache, out):
                '-cpu', os.getenv('KVM_CPU', 'host') if kvm else 'max', '-m', '3072', '-smp', '2',
                '-nic', 'none', '-display', 'none', '-monitor', 'unix:monitor,server=on,wait=off',
                '-qmp', 'unix:qmp,server=on,wait=off',
+               '-device', 'edu,dma_mask=0xffffffff',
                '-device', 'qemu-xhci', '-device', 'usb-tablet',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware.resolve()}']
         for path in disks:
@@ -218,8 +234,10 @@ def build(base, kit, cache, out):
         # confirmation on a terminal even with -o and an existing log.
         subprocess.run([mcopy, '-i', disk, '::build.log', work/'build.log'], check=True)
         shutil.copyfile(work/'build.log', log)
-        if vm.returncode or not log.read_text().rstrip().endswith('PROBOOK_OK'):
+        if vm.returncode:
             raise RuntimeError(log.read_text()[-1800:])
+        check_builder(log.read_text())
+        print('QEMU EDU confirmou a tabela e os pixels em 20 transferências DMA.', flush=True)
         subprocess.run([mcopy, '-oi', disk, '::*.hpkg', work], check=True)
         packages = sorted(work.glob('*.hpkg'))
         if {path.name.split('-')[0] for path in packages} != {

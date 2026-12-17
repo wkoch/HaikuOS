@@ -33,16 +33,20 @@ int main(int argc, char** argv)
     if (argc == 2 && !strcmp(argv[1], "--cpu"))
         return Cpu();
     if (argc == 2 && !strcmp(argv[1], "--full-hd")) {
-        ProBookGPU::MemoryCheck m{};
+        ProBookGPU::DmaCheck test{};
+        const auto& m = test.frame;
         int fd = open("/dev/misc/probook_gpu", O_RDONLY);
-        bool ok = fd >= 0 && ioctl(fd, ProBookGPU::kFullHD, &m, sizeof(m)) == 0;
+        bool ok = fd >= 0 && ioctl(fd, ProBookGPU::kDmaCheck, &test, sizeof(test)) == 0;
         if (fd >= 0)
             close(fd);
-        if (!ok || m.mappedPages != 4052 || !m.physicalRuns || m.physicalRuns > 4060
+        if (!ok || test.contiguousBytes != 32768 || test.identityPages != 4060
+            || m.mappedPages != 4052 || !m.physicalRuns || m.physicalRuns > 4060
             || m.commandBytes != 2048 || m.copyBytes != 8296448) {
             puts("gpu_fullhd unavailable");
             return 1;
         }
+        printf("gpu_table contiguous=%u identity_pages=%u installed=0\n",
+            test.contiguousBytes, test.identityPages);
         printf("gpu_fullhd pages=%u runs=%u commands=%u copy=%u submitted=0\n",
             m.mappedPages, m.physicalRuns, m.commandBytes, m.copyBytes);
         return 0;

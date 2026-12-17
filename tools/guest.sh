@@ -19,6 +19,15 @@ fi
 [[ $2 == compile ]]
 cd /probook
 uname -svm
+# Never install this test driver in either target image.
+bash driver.sh --edu
+dev=/boot/system/non-packaged/add-ons/kernel/drivers/dev/misc
+mkdir -p "$dev"
+cp probook_edu.bin "$dev/probook_edu"
+sleep 1
+result=$(cat /dev/misc/probook_edu)
+echo "$result"
+[[ $result == 'edu dma table=32768 bytes=4096 partial=64 transfers=20 pixels=ok' ]]
 bash build.sh --i2c
 # Q35 ports 2 and 3 are private copies of the verified ISO.
 df -P

@@ -4,17 +4,17 @@ Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/sho
 
 **Estado experimental.** No [teste físico da versão 0.5.0](docs/hardware.md#teste-físico-da-versão-050), o driver registrou seis dos nove toques tentados e o touchpad ainda apresentou pausas. O Gravador passou a mostrar uma forma de onda, mas a voz não foi ouvida. A [versão 0.7.0](docs/hardware.md#alterações-da-versão-070) ajusta as filas do controlador I²C e permite gravar e ouvir um trecho no painel. A [versão 0.8.0](docs/hardware.md#alterações-da-versão-080) acompanha o dedo quando a ordem dos contatos muda. As duas mudanças ainda aguardam confirmação no HP. Mantenha o Linux até validar o hardware e a restauração do backup.
 
-## Navegação na versão 0.15.0
+## Navegação na versão 0.16.0
 
 Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O seletor na barra de leitura troca o tema sem baixar o documento de novo. Clique em **Salvar tema** para usar a escolha nas próximas visitas ou **Sempre original aqui** para abrir o site completo por padrão. Em textos com pelo menos três subtítulos de segundo nível, use **Seções** para ir direto ao trecho desejado. O Firefox conserva a frequência de animação padrão.
 
-O driver experimental consulta a [capacidade de vídeo](docs/graficos.md#capacidade-de-vídeo), verifica no Haiku os [firmwares SDMA e VCN](docs/graficos.md#firmwares-da-renoir) e prepara no kernel uma cópia de teste seguida de uma atualização de duas regiões. A automação também testa [dois quadros Full HD](docs/graficos.md#dois-quadros-full-hd) sob demanda, sem reservar essa memória durante a navegação. A aceleração da Radeon e a decodificação por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
+O driver experimental consulta a [capacidade de vídeo](docs/graficos.md#capacidade-de-vídeo), verifica no Haiku os [firmwares SDMA e VCN](docs/graficos.md#firmwares-da-renoir) e prepara no kernel uma cópia de teste seguida de uma atualização de duas regiões. A automação também testa [dois quadros Full HD](docs/graficos.md#dois-quadros-full-hd) sob demanda, sem reservar essa memória durante a navegação. Na compilação, um [teste de DMA](docs/graficos.md#dma-no-qemu) verifica a tabela de páginas e duas cópias de pixels com o dispositivo PCI virtual EDU. A aceleração da Radeon e a decodificação por hardware continuam pendentes. A imagem básica conserva o WebPositive e os drivers de vídeo oficiais.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.15.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.16.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 
@@ -41,7 +41,7 @@ O teclado é um pacote separado. Para usá-lo no Haiku instalado sem o driver ex
 
 ## Gerar as imagens no Linux
 
-Use Python 3.11 ou superior, Git e curl. Para montar e verificar as imagens, use G++ com C++17, QEMU x86_64 com suporte ALSA, OVMF, mtools, dosfstools e FFmpeg com libvpx, libx264 e libaom. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 6 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl g++ qemu-system-x86 qemu-system-gui ovmf mtools dosfstools ffmpeg`.
+Use Python 3.11 ou superior, Git e curl. Para montar e verificar as imagens, use G++ com C++17, QEMU x86_64 com ALSA e o dispositivo PCI EDU, OVMF, mtools, dosfstools e FFmpeg com libvpx, libx264 e libaom. Reserve cerca de 10 GB livres e 3 GB de RAM para compilar ou 6 GB para as duas VMs de teste, além da memória do host. O caminho testado usa KVM. Em Debian ou Ubuntu, os pacotes são `python3 git curl g++ qemu-system-x86 qemu-system-gui ovmf mtools dosfstools ffmpeg`.
 
 ```bash
 git clone https://github.com/wkoch/HaikuOS.git

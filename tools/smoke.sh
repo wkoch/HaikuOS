@@ -5,6 +5,8 @@ cd /probook
 exec >status.txt 2>&1
 trap 'sync; shutdown' EXIT
 df -P | awk '$NF=="/boot" {print "boot", $1}'
+test ! -e /dev/misc/probook_edu
+test ! -e /system/add-ons/kernel/drivers/bin/probook_edu
 test -x /system/apps/ProBook
 test -x /system/bin/probook-report
 test -x /system/bin/probook-input
@@ -39,7 +41,8 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     grep -qx 'gpu_layout source=virtual window_mib=16 relocated=0' report.txt
     full=$(probook-gpu --full-hd)
     echo "$full"
-    [[ $full == "gpu_fullhd pages=4052 runs="*" commands=2048 copy=8296448 submitted=0" ]]
+    grep -qx 'gpu_table contiguous=32768 identity_pages=4060 installed=0' <<< "$full"
+    grep -Eq '^gpu_fullhd pages=4052 runs=[1-9][0-9]{0,3} commands=2048 copy=8296448 submitted=0$' <<< "$full"
     echo 'gpu fullhd OK'
     test -s /system/data/licenses/AMD-Renoir
     grep -qx 'gpu_firmware sdma=00000028 bytes=17152 vcn=08118012 bytes=406976 uploaded=0' report.txt
