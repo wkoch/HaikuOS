@@ -167,9 +167,27 @@ def read_report(text):
         decoded = field('video_decode')
         code = field('video_exit')
         devices = [line for line in lines if line.startswith('video_device ')]
-        if lib not in ('video_library ok', 'video_library unavailable') or devices not in ([], ['video_device 1636']):
+        if lib not in ('video_library ok', 'video_library unavailable') or (
+                devices not in ([], ['video_device 1636'], ['video_device 1636', 'video_device 1636'])):
             raise ValueError('Dispositivo ou biblioteca de vídeo inconsistente')
+        caps_lines = [line for line in lines if line.startswith('video_caps ')]
+        if len(caps_lines) > 1 or (not caps_lines and len(devices) > 1):
+            raise ValueError('Capacidades de vídeo duplicadas ou ausentes')
+        if caps_lines:
+            caps = caps_lines[0]
+            if caps == 'video_caps unavailable':
+                if devices:
+                    raise ValueError('Capacidades de vídeo ausentes com dispositivo presente')
+                result.append('Capacidades Vulkan Video indisponíveis neste boot.')
+            else:
+                match = re.fullmatch(r'video_caps h264=([01]) h265=([01]) vp9=([01]) av1=([01])', caps)
+                if not match or not devices or (code == 'video_exit 0' and (len(devices) != 2 or match[1] != '1')):
+                    raise ValueError('Capacidades de vídeo inválidas')
+                names = [name for name, flag in zip(('H.264', 'H.265', 'VP9', 'AV1'), match.groups()) if flag == '1']
+                result.append('Codecs Vulkan Video expostos: ' + (', '.join(names) if names else 'nenhum') + '.')
         if code == 'video_exit 77' and decoded == 'video_decode unavailable':
+            if caps_lines and caps_lines[0] != 'video_caps unavailable' and not devices:
+                raise ValueError('Capacidades de vídeo sem dispositivo')
             result.append('Vulkan Video H.264 indisponível neste boot.')
         elif devices and lib == 'video_library ok' and code == 'video_exit 0' and (
                 decoded == 'video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok'):

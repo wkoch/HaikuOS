@@ -91,3 +91,8 @@ class InputCounters(unittest.TestCase):
         self.assertIn('nenhum pacote', next(input_status(data.replace('packets=14', 'packets=0'))))
         self.assertIn('indisponíveis', next(input_status('ELAN /dev/input/tablet/i2c/0 unavailable')))
         self.assertEqual(list(input_status(data + ' PRIVATE')), [])
+        touch = 'ELAN-touch /dev/input/tablet/i2c/2 04f3:2ad8 slots=10 other_slot=4'
+        self.assertEqual(list(input_status(touch)), [touch])
+        for bad in (touch.replace('slots=10', 'slots=0'), touch.replace('slots=10', 'slots=17'),
+                    touch + ' PRIVATE'):
+            self.assertEqual(list(input_status(bad)), [])

@@ -3,12 +3,14 @@ from pathlib import Path
 import subprocess
 
 
-def generate(folder):
+def generate(folder, include_hevc=False):
     specs = [
         ('h264.mp4', 'libx264', ['-preset', 'veryfast', '-movflags', '+faststart']),
         ('vp9.webm', 'libvpx-vp9', ['-deadline', 'realtime', '-cpu-used', '7', '-row-mt', '1']),
         ('av1.webm', 'libaom-av1', ['-usage', 'realtime', '-cpu-used', '8', '-row-mt', '1']),
     ]
+    if include_hevc:
+        specs.insert(1, ('hevc.mp4', 'libx265', ['-preset', 'veryfast', '-x265-params', 'log-level=error', '-movflags', '+faststart']))
     files = []
     for name, encoder, args in specs:
         path = Path(folder) / name

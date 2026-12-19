@@ -72,7 +72,7 @@ struct Decoder {
 
     ~Decoder() { if (pending) DeviceWaitIdle(device); }
 
-    void Open(VkInstance instance)
+    VkPhysicalDevice SelectDevice(VkInstance instance)
     {
         uint32_t n = 0;
         CHECK(EnumeratePhysicalDevices(instance, &n, nullptr));
@@ -91,11 +91,16 @@ struct Decoder {
                 && p.deviceID != 0x7550
 #endif
                 ) continue;
-            gpu = candidate;
             printf("video_device %04x\n", p.deviceID);
-            break;
+            return candidate;
         }
-        REQUIRE(gpu);
+        throw 77;
+    }
+
+    void Open(VkInstance instance)
+    {
+        uint32_t n = 0;
+        gpu = SelectDevice(instance);
         GetPhysicalDeviceMemoryProperties(gpu, &memory);
         const char* extensions[] = {"VK_KHR_video_queue", "VK_KHR_video_decode_queue",
             "VK_KHR_video_decode_h264"};
@@ -461,9 +466,42 @@ struct Decoder {
             ++number;
         }
     }
+    void ProbeCaps(VkInstance instance)
+    {
+        gpu = SelectDevice(instance);
+        uint32_t n = 0;
+        CHECK(EnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr));
+        std::vector<VkExtensionProperties> props(n);
+        CHECK(EnumerateDeviceExtensionProperties(gpu, nullptr, &n, props.data()));
+        auto hasExt = [&](const char* name) {
+            for (const auto& p : props)
+                if (!strcmp(name, p.extensionName))
+                    return true;
+            return false;
+        };
+        const bool hasQueue = hasExt("VK_KHR_video_queue") && hasExt("VK_KHR_video_decode_queue");
+        GetPhysicalDeviceQueueFamilyProperties2(gpu, &n, nullptr);
+        std::vector<VkQueueFamilyVideoPropertiesKHR> video(n);
+        std::vector<VkQueueFamilyProperties2> q(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            video[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR;
+            q[i] = {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2, hasQueue ? &video[i] : nullptr};
+        }
+        GetPhysicalDeviceQueueFamilyProperties2(gpu, &n, q.data());
+        uint32_t ops = 0;
+        for (uint32_t i = 0; hasQueue && i < n; ++i) {
+            if (q[i].queueFamilyProperties.queueFlags & VK_QUEUE_VIDEO_DECODE_BIT_KHR)
+                ops |= video[i].videoCodecOperations;
+        }
+        printf("video_caps h264=%u h265=%u vp9=%u av1=%u\n",
+            unsigned(hasExt("VK_KHR_video_decode_h264") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) != 0),
+            unsigned(hasExt("VK_KHR_video_decode_h265") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR) != 0),
+            unsigned(hasExt("VK_KHR_video_decode_vp9") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) != 0),
+            unsigned(hasExt("VK_KHR_video_decode_av1") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) != 0));
+    }
 };
 
-void Run(bool libraryOnly)
+void Run(bool libraryOnly, bool capsOnly)
 {
     Resources loader;
     void* handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -498,6 +536,10 @@ void Run(bool libraryOnly)
     ENTRY_POINTS(LOAD)
 #undef LOAD
     Decoder decoder;
+    if (capsOnly) {
+        decoder.ProbeCaps(instance);
+        return;
+    }
     decoder.Open(instance);
     decoder.Test();
 }
@@ -506,13 +548,22 @@ void Run(bool libraryOnly)
 int main(int argc, char** argv)
 {
     bool library = argc == 2 && !strcmp(argv[1], "--library");
-    if (!library && !(argc == 2 && !strcmp(argv[1], "--decode"))) return 2;
+    bool caps = argc == 2 && !strcmp(argv[1], "--caps");
+    if (!library && !caps && !(argc == 2 && !strcmp(argv[1], "--decode"))) return 2;
     try {
-        Run(library);
-        puts(library ? "video_library ok" : "video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok");
+        Run(library, caps);
+        if (library)
+            puts("video_library ok");
+        else if (!caps)
+            puts("video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok");
         return 0;
     } catch (int code) {
-        puts(library ? "video_library unavailable" : code == 77 ? "video_decode unavailable" : "video_decode failed");
+        if (library)
+            puts("video_library unavailable");
+        else if (caps)
+            puts("video_caps unavailable");
+        else
+            puts(code == 77 ? "video_decode unavailable" : "video_decode failed");
         return code;
     }
 }

@@ -167,7 +167,7 @@ A [receita de compilação original](https://github.com/hans2294/haiku-amdgpu/bl
 
 O [preparo do driver](../tools/radv.py) fixa por SHA-256 a Mesa 26.2.6, o libdrm 2.4.134 e o código do porte. Uma VM sem rede exporta os cabeçalhos e as bibliotecas da mesma nightly. A compilação cruzada no Linux produz apenas `libvulkan_radeon.so`. O processo confere as opções efetivas do compilador e a vinculação ao Haiku antes de substituir essa biblioteca no pacote local `mesa_radeon-26.2.6-2`. Os demais componentes da Mesa vêm do pacote original. A imagem beta 6 continua separada.
 
-O [teste nativo de vídeo](../video/README.md) executa automaticamente no laboratório e inclui o resultado no relatório. Ele verifica um quadro H.264 inicial e três quadros dependentes. O teste usa leitura de volta para comparação e não serve como reprodutor. A integração no Firefox ainda exige que o decodificador do navegador acione o backend e entregue superfícies ao compositor. A confirmação de WebGL ou da cópia SDMA não comprova essa etapa.
+O [teste nativo de vídeo](../video/README.md) executa automaticamente no laboratório e inclui o resultado no relatório. O modo `--caps` lista quais codecs (`H.264`, `H.265`, `VP9` e `AV1`) o driver expõe em uma fila de decodificação Vulkan Video (`video_caps`). Em seguida, `--decode` verifica um quadro H.264 inicial e três quadros dependentes. O teste usa leitura de volta para comparação e não serve como reprodutor. A integração no Firefox ainda exige que o decodificador do navegador acione o backend e entregue superfícies ao compositor. A confirmação de WebGL ou da cópia SDMA não comprova essa etapa.
 
 A [tabela do driver AMD para Renoir](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/soc15.c#L138-L154) inclui H.264, H.265 e VP9. AV1 precisa de decodificação por software nesse notebook. Habilitar o codec na compilação permite testar outras GPUs compatíveis. O firmware e a presença de uma fila de vídeo compatível ainda precisam ser confirmados no Haiku físico.
 
@@ -179,9 +179,10 @@ Na Radeon Navi 48 `1002:7550` em Linux, o teste C++ passou nos quatro quadros co
 
 | Codec | Quadros iguais | CPU por software | CPU com Vulkan Video |
 |---|---:|---:|---:|
-| H.264 | 300/300 | 645 ms | 47 ms |
-| VP9 | 300/300 | 623 ms | 45 ms |
-| AV1 | 300/300 | 976 ms | 30 ms |
+| H.264 | 300/300 | 647 ms | 45 ms |
+| H.265 | 300/300 | 1074 ms | 52 ms |
+| VP9 | 300/300 | 649 ms | 49 ms |
+| AV1 | 300/300 | 1001 ms | 28 ms |
 
 As colunas de CPU mostram a mediana de três execuções do FFmpeg 9.0.1 sem exibição, em uma etapa separada da comparação de pixels. No caminho Vulkan a imagem permanece na GPU. Esses números são tempo acumulado de CPU do processo. A medição não inclui renderização da página, apresentação, áudio, gasto energético ou aquecimento. A GPU usada no ensaio é diferente da integrada ao notebook.
 

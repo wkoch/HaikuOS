@@ -80,6 +80,9 @@ def input_status(report):
                         r'04f3:(?:2ad8|312c) primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ '
                         r'slow20ms=[0-9]+ max_us=[0-9]+', line):
             yield line
+        if re.fullmatch(r'ELAN-touch /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+                        r'04f3:(?:2ad8|312c) slots=(?:[1-9]|1[0-6]) other_slot=[0-9]+', line):
+            yield line
         match = re.fullmatch(
             r'ELAN (/dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5}) '
             r'(?:unavailable|04f3:(2ad8|312c) reads=([0-9]+) errors=([0-9]+) '

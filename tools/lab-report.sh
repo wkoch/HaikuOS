@@ -14,6 +14,7 @@
         /system/bin/probook-sdma --copy
         echo "sdma_exit $?"
         /system/bin/probook-video --library 2> /tmp/probook-video.log
+        /system/bin/probook-video --caps 2>> /tmp/probook-video.log
         /system/bin/probook-video --decode 2>> /tmp/probook-video.log
         echo "video_exit $?"
         for file in /system/packages/{amdgpu_linux,probook_radeon,mesa_radeon,libdrm,firefox}-*.hpkg; do

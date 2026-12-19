@@ -35,6 +35,7 @@ grep -qx 'sdma_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'gpu_gl_pixel ok' "$HOME"/Desktop/ProBook-Radeon-*
 probook-sdma --library | grep -x 'sdma_library ok'
 grep -qx 'video_library ok' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'video_caps unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_decode unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 profile=$(mktemp -d)
