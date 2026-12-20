@@ -73,13 +73,14 @@ cp "$work/data/licenses/libdrm" "$firmware/data/licenses/"
 mkdir -p "$firmware/bin" "$firmware/apps/Firefox/lib"
 cp codec/libavcodec.so.63 codec/libavutil.so.61 "$firmware/apps/Firefox/lib/"
 chmod +x "$firmware/apps/Firefox/lib/"*.so.*
+cp ffvpx/{dav1d-license,ffvpx-license} "$firmware/data/licenses/"
 cp codec/FFmpeg-LGPL "$firmware/data/licenses/"
 cp "$work/bin/probook-sdma" "$firmware/bin/"
 cp probook-video "$firmware/bin/"
 chmod +x "$firmware/bin/"probook-{sdma,video}
 cat > "$firmware/.PackageInfo" <<'INFO'
 name probook_radeon
-version 0.19.0-1
+version 0.20.0-1
 architecture x86_64
 summary "Testes de vídeo H.264, SDMA e firmwares AMD para o ProBook"
 description "Firmware AMD de 20261019 e FFmpeg 9.0.1 modificado para Vulkan Video no Firefox."
@@ -95,9 +96,11 @@ licenses {
  "AMD firmware"
  "libdrm"
  "FFmpeg-LGPL"
+ "ffvpx-license"
+ "dav1d-license"
 }
 provides {
- probook_radeon = 0.19.0
+ probook_radeon = 0.20.0
 }
 requires {
  haiku
@@ -106,7 +109,7 @@ requires {
  vulkan_loader
 }
 INFO
-(cd "$firmware" && package create -q "$packages/probook_radeon-0.19.0-1-x86_64.hpkg")
+(cd "$firmware" && package create -q "$packages/probook_radeon-0.20.0-1-x86_64.hpkg")
 # Repack only the Vulkan driver. Use staging space on the disposable target.
 mesa=$(mktemp -d "$target/.mesa-XXXXXX")
 (cd "$mesa" && package extract /probook/mesa_radeon-26.2.6-1-x86_64.hpkg)
@@ -125,6 +128,14 @@ for file in amdgpu_linux-*.hpkg libdrm-*.hpkg vulkan_loader-*.hpkg kit/probook_i
         continue
     fi
     echo "Install $name"
+    if [[ $name == firefox-161.0-1-x86_64.hpkg ]]; then
+        # Update a disposable package copy. Preserve Firefox resources and metadata.
+        ff=$(mktemp -d)
+        mkdir -p "$ff/apps/Firefox/lib"
+        cp ffvpx/libmozavcodec.so "$ff/apps/Firefox/lib/"
+        chmod +x "$ff/apps/Firefox/lib/libmozavcodec.so"
+        (cd "$ff" && package add -f -q "/probook/$file" apps/Firefox/lib/libmozavcodec.so)
+    fi
     cp "$file" "$packages/"
     cmp "$file" "$packages/$name"
 done

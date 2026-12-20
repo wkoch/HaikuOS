@@ -113,3 +113,14 @@ A [validação de vídeo](graficos.md#vulkan-video-na-versão-0180) separa a ini
 As imagens da beta 6 passaram nas quatro inicializações virtuais USB e NVMe. No Firefox da imagem I²C, a animação registrou 60,2 chamadas por segundo e os clipes de H.264, VP9 e AV1 registraram 300 quadros cada, sem descartes nesta execução. O teste de áudio reconheceu o sinal sintético de 730 Hz em 39 janelas de 100 ms. A entrada física do microfone segue sem confirmação.
 
 A [imagem Radeon](graficos.md#firefox-e-vulkan-video-na-versão-0190) tem um teste independente e sem rede. A página incorpora três clipes no HTML para permitir a leitura de pixels pelo Canvas. A aprovação exige o fim dos três vídeos, pixels claros e escuros em cada um, o marcador WebGL na tela da VM e o registro do FFmpeg privado para H.264 e H.265. A ausência de GPU AMD na VM deve produzir o código 77 para a consulta de capacidades e a decodificação Vulkan.
+
+## Resultados de 0.20.0
+
+| Ambiente | Evidência |
+|---|---|
+| Linux, Firefox 162 em cópia temporária, Radeon Navi 48 | H.264, HEVC e VP9 em 1080p60. Cada clipe registrou 300 quadros Vulkan, 300 imagens compartilhadas, uma alocação UV e zero descartes na execução final. |
+| Linux, FFmpeg privado | Os pixels e os tempos de 900 quadros coincidiram com a CPU, inclusive com uma imagem única e linhas de largura maior que a área visível. O VP9 passou também na troca de resolução, com 90 quadros. |
+| Haiku hrev60317 no QEMU, Firefox 161, sem Radeon | Os cinco vídeos terminaram com leitura dos pixels e confirmação visual do marcador WebGL. O log indicou `Firefox private FFmpeg software h264=60 hevc=60 vp9=60`. VP8 e AV1 foram testados para verificar a reprodução após a troca da biblioteca. |
+| Beta 6 no QEMU | As duas imagens iniciaram por USB e NVMe. O Firefox registrou 60,1 chamadas de animação por segundo. Em 300 quadros por vídeo, houve seis descartes em H.264 e zero em VP9 e AV1. O teste de áudio reconheceu o sinal sintético em 38 janelas. |
+
+Os clipes de 1080p60 duram cinco segundos cada. O resultado em uma execução não garante reprodução contínua sem perdas. O teste de vídeo no Haiku virtual não mede a aceleração na Renoir. O teste de áudio usa um sinal gerado pelo host e não confirma a captura da voz no HP.

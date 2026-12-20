@@ -121,8 +121,36 @@ static void Sweep(unsigned slots)
     }
 }
 
+static void CheckQueueRotation()
+{
+    ProBookELAN::Queue q;
+    uint8_t packet[64] = {};
+    assert(q.Init(sizeof(packet)));
+    uint8_t* active = nullptr;
+    for (unsigned cycle = 0; cycle < 512; ++cycle) {
+        for (unsigned n = 0; n < 16; ++n) {
+            bool dropped;
+            memset(packet, (cycle + n) & 255, sizeof(packet));
+            assert(q.Push(packet, sizeof(packet), dropped) && dropped == (n >= 8));
+            if (active)
+                assert(active[0] == uint8_t(cycle + 14));
+        }
+        for (unsigned n = 8; n < 16; ++n) {
+            uint8_t* next = q.Pop();
+            assert(next && next != active);
+            for (size_t i = 0; i < sizeof(packet); ++i)
+                assert(next[i] == uint8_t(cycle + n));
+            for (size_t i = 0; i < 3; ++i)
+                assert(next[sizeof(packet) + i] == 0);
+            active = next;
+        }
+        assert(!q.Pop());
+    }
+}
+
 int main()
 {
+    CheckQueueRotation();
     const Finger a{1, 17, 4095, 0}, b{1, 38, 0, 4095}, up{0, 17, 0, 0};
     Screen parallel(2);
     auto& t = parallel.touch;

@@ -169,3 +169,9 @@ O teste **Gravar e ouvir** escolhe o canal pela energia do sinal variável em ja
 Quando falta o evento de retirada do dedo, o próximo toque pode chegar com outro identificador. O [driver ELAN](../native/ProBookContacts.h) agora solta o contato anterior na última posição válida e entrega o novo toque na leitura seguinte. Para inferir essa troca, exige um relatório completo com contagem explícita, um único contato e um identificador diferente. Depois de vários dedos na tela, um dedo que permanece apoiado continua sem gerar um clique novo.
 
 O [simulador HID](../tests/hid_sim.cpp) reproduz a perda da retirada em descritores com uma e duas posições e testa a transição de dois dedos para um. Um contato que reutilize o mesmo identificador sem enviar a retirada ainda pode parecer um arrasto. O teste cobre a tela. A origem das pausas do touchpad físico continua em investigação.
+
+## Fila ELAN na versão 0.20.0
+
+A [fila de relatórios](../native/ProBookPackets.h) do touchpad e da tela mantém oito posições pendentes e uma reservada ao consumidor. Ao retirar um pacote, troca a posição pronta pela posição liberada pelo consumidor anterior. A entrada ainda é copiada do buffer I²C, que o controlador reutiliza. O consumidor lê o pacote sem outra cópia. Nenhuma alocação é feita durante a entrega.
+
+O [simulador HID](../tests/hid_sim.cpp) exercita 512 ciclos de sobrecarga com pacotes de 64 bytes. Confere a ordem de saída, o descarte dos mais antigos, a integridade da posição ativa e os três bytes de proteção usados pelo leitor HID. A mudança não altera a cadência do barramento. A pausa relatada no touchpad físico ainda precisa de confirmação.

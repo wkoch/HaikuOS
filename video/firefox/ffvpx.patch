@@ -1,0 +1,17 @@
+--- a/media/ffvpx/libavcodec/allcodecs.c
++++ b/media/ffvpx/libavcodec/allcodecs.c
+@@ -946,6 +946,14 @@
+     uintptr_t i = (uintptr_t)*opaque;
+     const FFCodec *c = codec_list[i];
+
++    // Leave VP9 playback to the private FFmpeg. Keep the original registry
++    // available for diagnosis and retain every encoder, including VP9.
++    while (c == &ff_vp9_decoder || c == &ff_libvpx_vp9_decoder) {
++        const char *bundled = getenv("PROBOOK_VP9_BUNDLED");
++        if (bundled && !strcmp(bundled, "1"))
++            break;
++        c = codec_list[++i];
++    }
+     if (c) {
+         *opaque = (void*)(i + 1);
+         return &c->p;

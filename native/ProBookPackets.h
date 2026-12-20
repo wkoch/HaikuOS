@@ -42,7 +42,11 @@ public:
             return false;
         fSize = size;
         fStorage = static_cast<uint8_t*>(calloc(kCapacity + 1, size + 3));
-        return fStorage != nullptr;
+        if (!fStorage)
+            return false;
+        for (size_t i = 0; i <= kCapacity; ++i)
+            fSlots[i] = fStorage + i * (size + 3);
+        return true;
     }
 
     bool Push(const uint8_t* data, size_t length, bool& dropped)
@@ -54,7 +58,7 @@ public:
             fHead = (fHead + 1) % kCapacity;
             --fCount;
         }
-        memcpy(fStorage + ((fHead + fCount) % kCapacity) * (fSize + 3), data, fSize);
+        memcpy(fSlots[(fHead + fCount) % kCapacity], data, fSize);
         ++fCount;
         return true;
     }
@@ -63,8 +67,11 @@ public:
     {
         if (fCount == 0)
             return nullptr;
-        uint8_t* active = fStorage + kCapacity * (fSize + 3);
-        memcpy(active, fStorage + fHead * (fSize + 3), fSize);
+        // The report lock guarantees the previous consumer is done.
+        // Recycle its slot without copying the packet a second time.
+        uint8_t* active = fSlots[fHead];
+        fSlots[fHead] = fSlots[kCapacity];
+        fSlots[kCapacity] = active;
         fHead = (fHead + 1) % kCapacity;
         --fCount;
         return active;
@@ -74,6 +81,7 @@ private:
     static constexpr size_t kCapacity = 8;
     size_t fHead = 0, fCount = 0, fSize = 0;
     uint8_t* fStorage = nullptr;
+    uint8_t* fSlots[kCapacity + 1] = {};
 };
 
 } // namespace ProBookELAN

@@ -49,11 +49,12 @@ pid=$!
 for step in {1..40}; do
     frames=$(grep -cx 'probook_ffmpeg h264 software 640x360 yuv420p' firefox.log || true)
     hevc=$(grep -cx 'probook_ffmpeg hevc software 640x360 yuv420p' firefox.log || true)
-    if (( frames >= 60 && hevc >= 60 )); then break; fi
+    vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
+    if (( frames >= 60 && hevc >= 60 && vp9 >= 60 )); then break; fi
     sleep 1
 done
 # Allow the terminal video event, Canvas readback and QEMU screenshot.
-sleep 8
+sleep 14
 if ! kill -0 "$pid"; then
     tail -20 firefox.log
     exit 1
@@ -62,6 +63,6 @@ vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true
 kill "$pid"
 wait "$pid" || true
 echo "Firefox private FFmpeg software h264=$frames hevc=$hevc vp9=$vp9"
-(( frames >= 60 && hevc >= 60 ))
+(( frames >= 60 && hevc >= 60 && vp9 >= 60 ))
 if grep -q '^probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi
 echo LAB_CHECKED

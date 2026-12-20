@@ -104,3 +104,23 @@ class VulkanVideo(unittest.TestCase):
         for field, value in [('ms',4990), ('total',298), ('dropped',300), ('bright',False), ('dark',False)]:
             with self.assertRaises(ValueError):
                 validate({**quality, field:value}, frame * 300)
+
+    def test_shared_images_and_scratch(self):
+        from tools.firefox_playback import verify_shared
+        shared = 'probook_output single\nV/FFmpegVideo Create a video data from a shmem image=0x1\n'
+        scratch = 'probook_scratch 1036800\n'
+        trace = scratch + shared*300
+        verify_shared(trace)
+        for bad in (shared*300, trace + scratch, trace.replace('single','planes',1),
+                    trace.replace('shmem','copied',1), trace.replace('1036800','32')):
+            with self.assertRaises(ValueError):
+                verify_shared(bad)
+
+    def test_vp9_trace_requires_the_private_decoder(self):
+        from tools.firefox_playback import validate
+        quality = dict(width=1920, height=1080, ms=5000, total=300, dropped=0, bright=True, dark=True)
+        trace = 'probook_ffmpeg vp9 vulkan 1920x1080 yuv420p\n'*300
+        self.assertEqual(validate(quality,trace,'vp9'),0)
+        for bad in ('', trace.replace('vp9','h264'), trace.replace('vulkan','software')):
+            with self.assertRaises(ValueError):
+                validate(quality,bad,'vp9')

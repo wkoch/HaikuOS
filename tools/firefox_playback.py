@@ -1,4 +1,4 @@
-"""Run a local H.264 or H.265 playback test in an isolated Linux Firefox profile."""
+"""Run a local H.264, H.265 or VP9 playback test in an isolated Linux Firefox profile."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -42,6 +42,16 @@ def validate(result, trace, codec='h264'):
     return result['dropped']
 
 
+def verify_shared(trace):
+    # Require Gecko itself to confirm use of its ImageBufferWrapper.
+    if (trace.splitlines().count('probook_output single') != 300 or
+            trace.count('Create a video data from a shmem image=') != 300):
+        raise ValueError('Firefox não confirmou 300 imagens em memória compartilhada')
+    allocations = [line for line in trace.splitlines() if line.startswith('probook_scratch ')]
+    if allocations != ['probook_scratch 1036800']:
+        raise ValueError(f'Esperava uma única alocação UV em 1080p, obtive {len(allocations)}')
+
+
 def run(executable, libraries, clip):
     prefix = '/'+secrets.token_hex(16)+'/'
     received = Event()
@@ -57,7 +67,7 @@ def run(executable, libraries, clip):
                 return self.send_error(404)
             body = PAGE if self.path == prefix else content
             self.send_response(200)
-            self.send_header('Content-Type','text/html' if self.path == prefix else 'video/mp4')
+            self.send_header('Content-Type','text/html' if self.path == prefix else ('video/webm' if clip.suffix == '.webm' else 'video/mp4'))
             self.send_header('Content-Length',str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -77,7 +87,7 @@ def run(executable, libraries, clip):
             'user_pref("datareporting.policy.dataSubmissionEnabled",false);\n'
             'user_pref("media.autoplay.default",0);\n')
         env = dict(os.environ, LD_LIBRARY_PATH=str(libraries), PROBOOK_VIDEO_TRACE='1',
-                   PROBOOK_VIDEO_SOFTWARE='0')
+                   PROBOOK_VIDEO_SOFTWARE='0', PROBOOK_VP9_BUNDLED='0', MOZ_LOG='FFmpegVideo:5')
         url = f'http://127.0.0.1:{server.server_port}{prefix}'
         log = profile/'playback.log'
         with log.open('w') as output, subprocess.Popen(
@@ -95,5 +105,7 @@ def run(executable, libraries, clip):
                         process.wait(timeout=8)
                     except subprocess.TimeoutExpired:
                         process.kill()
-        dropped = validate(result, log.read_text(errors='replace'), clip.stem)
-        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, {dropped} descartados, pixels OK')
+        trace = log.read_text(errors='replace')
+        dropped = validate(result, trace, clip.stem)
+        verify_shared(trace)
+        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, {dropped} descartados, imagens compartilhadas OK, 1 alocação UV')

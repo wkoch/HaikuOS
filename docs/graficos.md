@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.19.0
+# Vídeo e navegação no ProBook 0.20.0
 
 ## Firefox no Haiku
 
@@ -128,9 +128,9 @@ A imagem separada `probook-radeon-lab.img` usa [Haiku hrev60317 x86_64](https://
 ### Como reproduzir
 
 1. Execute `python3 tools/probook.py images` e `python3 tools/probook.py verify` para a base normal.
-2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. Para o FFmpeg privado, inclua GNU Make, Perl, NASM e binutils. O FFmpeg do host precisa dos codificadores libx264, libx265 e libvpx. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
+2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. Para FFmpeg e FFVPX, inclua GNU Make, Perl, NASM, GNU tar com xz e binutils. O FFmpeg do host precisa dos codificadores libx264, libx265, libvpx e libaom. A primeira compilação também baixa cerca de 785 MiB de fontes do Firefox. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
 3. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
-4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/ffmpeg-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
+4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/ffmpeg-build.log`, `out/radeon-lab/ffvpx-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
 
 Para validar as fontes sem montar a imagem, execute `python3 tools/radeon_lab.py --check`. A integração contínua executa esse teste a cada envio. Para atualizar a base de laboratório, confirme a revisão com `git ls-remote https://review.haiku-os.org/haiku refs/tags/hrev60317` usando a tag desejada. Revise também os limites do porte, as versões e as verificações de revisão em `tools/lab-build.sh`, `tools/radv-sysroot.sh` e `tools/radv.py`. A rotina de atualização da beta 6 mantém esse laboratório isolado.
 
@@ -203,8 +203,20 @@ A biblioteca usa a [transferência de quadros do FFmpeg](https://ffmpeg.org/doxy
 | Firefox Haiku, QEMU sem Radeon | A biblioteca privada registrou 60 quadros por software de H.264 e 60 de H.265. Os três clipes, incluindo VP9, terminaram e passaram pela leitura dos pixels. O teste também exigiu WebGL e WebAssembly. |
 | ProBook físico | Ainda sem medição de uso da VCN, fluidez, temperatura ou autonomia. |
 
-### Prioridade do VP9
+### Prioridade do VP9 em 0.19.0
 
 O VP9 tocou nos dois navegadores sem passar pelo FFmpeg privado. O [porte do HaikuPorts](https://github.com/haikuports/haikuports/blob/e739e3070ea3e7fee0b11f358232be2957b2ed09/www-client/firefox/patches/firefox-161.0.patchset) registra o FFVPX antes do FFmpeg em `CreateContentPDMs`. O [patch opcional](../video/firefox/haiku-vp9.patch) troca a prioridade dos dois para VP9 comum quando ambos iniciaram. Preserva a ordem dos demais módulos, a segunda tentativa com o FFVPX e a preferência original para baixa latência, conteúdo com CDM e pedidos que proíbem hardware.
 
 Para conferir o patch, use os [fontes do Firefox 161.0](https://archive.mozilla.org/pub/firefox/releases/161.0/source/firefox-161.0.source.tar.xz) após aplicar o patchset do HaikuPorts. Execute `python3 tools/check_vp9.py /caminho/firefox-161.0` na raiz deste projeto. O script aplica a mudança em cópias temporárias e compila o trecho de seleção com módulos simulados. A verificação cobre 64 combinações e quatro posições de retomada. A alteração ainda requer uma compilação do Firefox com esse patch adicional e um teste no navegador. O pacote pré-compilado da imagem não inclui a alteração.
+
+## VP9 e memória compartilhada na versão 0.20.0
+
+No laboratório, o [compilador do FFVPX](../tools/ffvpx.py) usa os fontes do Firefox 161.0 e a lista de arquivos do próprio Mozilla para reconstruir apenas `libmozavcodec.so`. A alteração no [registro do FFVPX](../video/firefox/ffvpx.patch) omite os dois decodificadores VP9 internos da enumeração. Assim o Firefox pode selecionar o FFmpeg privado também para VP9. Os codificadores VP9 permanecem disponíveis. O pacote recebe essa biblioteca em uma cópia temporária, preservando o Firefox da beta 6 e o pacote original em cache. O patch opcional de `PDMFactory` de 0.19.0 continua separado.
+
+Para voltar aos decodificadores internos, inicie um processo novo com `PROBOOK_VP9_BUNDLED=1`. A variável `PROBOOK_VIDEO_SOFTWARE=1` desativa Vulkan na biblioteca privada. A mudança na enumeração vale para toda a instância do Firefox, inclusive quando a página usa WebRTC. Os testes de reprodução local não cobrem chamadas, streaming protegido ou todas as variantes do codec.
+
+O [FFmpeg privado](../video/firefox/ProBookVideo.h) mantém na GPU os quadros de referência. Para exibir o resultado, pede ao Firefox uma imagem no formato YUV420P. O download NV12 usa diretamente o destino final da luminância. Uma área temporária reutilizável recebe a cor intercalada, que a CPU separa nos planos U e V da imagem. Se a alocação compartilhada estiver indisponível, o Firefox pode usar a alocação normal do FFmpeg.
+
+Quando o Gecko confirma que recebeu a imagem compartilhada, ele dispensa a cópia posterior de três planos. Em 1920 × 1080 com 8 bits e amostragem 4:2:0, são 3.110.400 bytes visíveis por quadro, ou 186,6 MB de dados por segundo a 60 quadros/s. Esse cálculo exclui preenchimento, transferências internas do driver e composição. A transferência da GPU para memória acessível à CPU continua existindo.
+
+O teste Linux valida a decisão do Gecko pelo registro `FFmpegVideo`, compara os pixels com a CPU e verifica se a área temporária de 1.036.800 bytes é alocada uma vez por clipe Full HD. Um ensaio adicional troca a resolução de VP9 entre 360p, 720p e 360p no mesmo contexto e confere os tempos e planos dos 90 quadros.

@@ -41,3 +41,15 @@ python3 tools/firefox_codec.py --firefox /usr/bin/firefox
 O [teste em C](../tests/firefox_video.c) confere dimensões, tempos e os três planos visíveis de cada quadro com a mesma biblioteca em modo software e em modo Vulkan. A opção `--firefox` também abre um perfil temporário por clipe MP4, sem alterar o perfil pessoal. O [teste de reprodução](../tools/firefox_playback.py) serve apenas uma página e um vídeo pela interface local, confere 300 registros de decodificação Vulkan, lê pixels finais e informa os descartes medidos pela página. Decodificar todos os quadros permite que alguns ainda sejam descartados na apresentação.
 
 A [compilação](../tools/firefox_codec.py) fixa o [FFmpeg 9.0.1](https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz) por SHA-256. As alterações estão em [ffmpeg.patch](firefox/ffmpeg.patch) e [ProBookVideo.h](firefox/ProBookVideo.h). As duas bibliotecas são dinâmicas e usam LGPL 2.1 ou posterior. O pacote inclui a licença em `data/licenses/FFmpeg-LGPL`. Ao redistribuir a imagem, disponibilize também o código-fonte correspondente, as modificações e o [script de compilação](../tools/firefox-codec.sh). Ao atualizar o Firefox ou o FFmpeg, confira a ABI carregada e repita os testes de software e hardware.
+
+## FFVPX e VP9 em 0.20.0
+
+O teste completo em Linux usa uma cópia temporária do diretório do Firefox. O executável e o perfil do usuário permanecem intactos. Além dos requisitos anteriores, instale Clang, LLVM com `llvm-strip`, GNU tar com xz e libvpx.so.12. Use uma instalação compatível com o FFVPX 63, com `libxul.so`, `libmozavcodec.so`, `libmozavutil.so` e `libgkcodecs.so` junto do executável.
+
+```sh
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx
+```
+
+O [script](../tools/ffvpx.py) verifica os hashes do [Firefox 161.0](https://archive.mozilla.org/pub/firefox/releases/161.0/source/firefox-161.0.source.tar.xz) e, na compilação para Haiku, dos [cabeçalhos libvpx 1.13.1](https://github.com/webmproject/libvpx/tree/v1.13.1). Antes de mudar a versão do pacote do laboratório, revise esses hashes, a lista de objetos x86_64, as bibliotecas extraídas em `radv-sysroot.sh` e as versões exigidas por `lab-build.sh`. A compilação rejeita divergência nos nomes dos símbolos exportados. No Linux também compara as listas de codecs com e sem `PROBOOK_VP9_BUNDLED=1`.
+
+Para distribuir a biblioteca modificada, mantenha os avisos e as licenças do FFVPX e dav1d. Disponibilize as fontes correspondentes, o [patch](firefox/ffvpx.patch) e a receita de compilação. O teste com `--ffvpx` usa apenas clipes locais. Veja [os limites das medições](../docs/graficos.md#vp9-e-memória-compartilhada-na-versão-0200).

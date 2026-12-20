@@ -13,9 +13,9 @@ import time
 import zipfile
 
 if __package__:
-    from . import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec
+    from . import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
 else:
-    import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec
+    import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
 
 
 def sources(lock):
@@ -65,7 +65,7 @@ def guest(work, output, base, image, inputs, sysroot=False):
         # A file: video in a separate file can taint the Canvas on readback.
         page = work/'lab-web.html'
         template = Path(__file__).with_name(page.name).read_text()
-        for name in ('h264.mp4', 'hevc.mp4', 'vp9.webm'):
+        for name in ('h264.mp4', 'hevc.mp4', 'vp9.webm', 'vp8.webm', 'av1.webm'):
             clip = firefox_codec.sample(work/name)
             uri = f'data:video/{clip.suffix[1:]};base64,' + base64.b64encode(clip.read_bytes()).decode('ascii')
             template = template.replace(f'"{name}"', f'"{uri}"')
@@ -73,7 +73,7 @@ def guest(work, output, base, image, inputs, sysroot=False):
         inputs = [page]
     drive = work/(script+'.fat')
     with drive.open('wb') as disk:
-        disk.truncate(320*1024**2)
+        disk.truncate((512 if script == "lab-build" else 320)*1024**2)
     subprocess.run(['mkfs.fat','-F32','-n','PROBOOK',drive],check=True)
     subprocess.run([mcopy,'-si',drive,Path(__file__).with_name(script+'.sh'),*inputs,'::'],check=True)
     kvm = os.access('/dev/kvm',os.R_OK|os.W_OK)
@@ -106,7 +106,7 @@ def guest(work, output, base, image, inputs, sysroot=False):
                             break
                         if pixels.count(bytes.fromhex('c74991')) >= 80000:
                             painted = True
-                            print('Firefox WebGL + Wasm + H.264 + HEVC + VP9 OK',flush=True)
+                            print('Firefox WebGL + Wasm + H.264 + HEVC + VP9 + VP8 + AV1 OK',flush=True)
                             break
                         time.sleep(1)
                 vm.wait(timeout=120 if kvm else 600)
@@ -281,13 +281,18 @@ def run(check_only=False):
         empty = sdk/'empty.img'
         empty.write_bytes(bytes(1024*1024))
         driver = next(file for file in inputs if file.name.startswith('libdrm-'))
-        guest(sdk,output,builder,empty,[driver],sysroot=True)
+        deps = [work/'browser'/name for name in ('firefox-161.0-1-x86_64.hpkg','libvpx-1.13.1-1-x86_64.hpkg')]
+        guest(sdk,output,builder,empty,[driver,*deps],sysroot=True)
         print('Compilando RADV para Haiku...',flush=True)
         radv.build(work/'cross',cache,fetch,sdk/'sysroot.tar',output)
         inputs.append(work/'radv')
         print('Compilando FFmpeg privado do Firefox...',flush=True)
         inputs.append(firefox_codec.build(work/'ffmpeg-build',cache,fetch,
                                          output/'ffmpeg-build.log',work/'cross/root'))
+        print('Compilando FFVPX para o Firefox do Haiku...',flush=True)
+        root = work/'cross/root'
+        inputs.append(ffvpx.build(work/'mozilla',cache,fetch,output/'ffvpx-build.log',
+                                   root/'boot/system/ffvpx',root))
         guest(work,output,builder,image,inputs)
         guest(work,output,None,image,[])
         media.save_media([image],probook.ROOT/'radeon-lab.json',output)

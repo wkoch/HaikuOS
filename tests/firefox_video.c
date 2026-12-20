@@ -15,6 +15,25 @@ static enum AVPixelFormat software(AVCodecContext *c, const enum AVPixelFormat *
     return AV_PIX_FMT_NONE;
 }
 
+// Simulate Gecko allocating a single image with padded strides. The
+// hardware decoder must not request these planes for its references.
+static int shared_image(AVCodecContext *c, AVFrame *frame, int flags)
+{
+    (void)flags;
+    if (c->hw_frames_ctx || c->pix_fmt != AV_PIX_FMT_YUV420P ||
+        frame->format != c->pix_fmt || frame->width != 1920 || frame->height != 1080)
+        return AVERROR_INVALIDDATA;
+    const int y = 1984 * 1088, uv = 1024 * 544;
+    frame->buf[0] = av_buffer_alloc(y + 2 * uv);
+    if (!frame->buf[0]) return AVERROR(ENOMEM);
+    frame->data[0] = frame->buf[0]->data;
+    frame->data[1] = frame->data[0] + y;
+    frame->data[2] = frame->data[1] + uv;
+    frame->linesize[0] = 1984;
+    frame->linesize[1] = frame->linesize[2] = 1024;
+    return 0;
+}
+
 static int receive(AVCodecContext *c, AVFrame *frame)
 {
     int ret;
@@ -57,6 +76,7 @@ int main(int argc, char **argv)
     if (!sizes || !codec || !c || !frame || !packet) goto end;
     c->get_format = software;
     c->thread_count = 4;
+    if (getenv("TEST_SHARED_IMAGE")) c->get_buffer2 = shared_image;
     if (avcodec_open2(c, codec, NULL) < 0) goto end;
     char line[512];
     while (fgets(line, sizeof(line), sizes)) {

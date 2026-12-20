@@ -28,6 +28,13 @@ static enum AVPixelFormat pb_choose(AVCodecContext *c, const enum AVPixelFormat 
     return software;
 }
 
+static int pb_buffer(AVCodecContext *c, AVFrame *frame, int flags)
+{
+    if (c->hw_frames_ctx || frame->format == AV_PIX_FMT_VULKAN)
+        return avcodec_default_get_buffer2(c, frame, flags);
+    return c->internal->pb_buffer(c, frame, flags);
+}
+
 static void pb_open(AVCodecContext *c)
 {
     AVBufferRef *device = NULL;
@@ -53,45 +60,88 @@ static void pb_open(AVCodecContext *c)
         return;
     }
     c->hw_device_ctx = device;
+    c->internal->pb_format = c->get_format;
     c->get_format = pb_choose;
-    // Gecko's software allocator associates each buffer with an ImageWrapper.
-    // Never mix that allocator with ordinary host buffers after a format change.
-    c->get_buffer2 = avcodec_default_get_buffer2;
+    c->internal->pb_buffer = c->get_buffer2;
+    c->get_buffer2 = pb_buffer;
     c->thread_type &= ~FF_THREAD_FRAME;
 }
 
-// Keep FFmpeg's downloaded luma plane and split only the interleaved chroma.
-// The browser's non-GTK CreateImage path expects three CPU-accessible planes.
-static int pb_split(AVFrame *host)
+// Request the final planes through Gecko's software allocator. The callback
+// uses opaque and may fall back to FFmpeg's software pool. Only the local
+// view has software dimensions and format. Decoder reference frames stay on
+// the GPU. Frame threads are disabled for this context.
+static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
 {
-    const int w = AV_CEIL_RSHIFT(host->width, 1);
-    const int h = AV_CEIL_RSHIFT(host->height, 1);
-    const int stride = FFALIGN(w, 32);
-    if (host->format == AV_PIX_FMT_YUV420P)
-        return 0;
-    if (host->format != AV_PIX_FMT_NV12 || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
-        !host->data[0] || !host->data[1] || host->linesize[1] < 2*w || host->buf[2])
+    if (!src->hw_frames_ctx || src->width <= 0 || src->height <= 0 ||
+        src->width > 16384 || src->height > 16384)
         return AVERROR_INVALIDDATA;
-    const size_t plane = (size_t)stride * h + 64;
-    AVBufferRef *chroma = av_buffer_alloc(2*plane);
-    if (!chroma)
+    const AVHWFramesContext *hw = (const AVHWFramesContext *)src->hw_frames_ctx->data;
+    const int w = AV_CEIL_RSHIFT(src->width, 1);
+    const int h = AV_CEIL_RSHIFT(src->height, 1);
+    if (hw->sw_format != AV_PIX_FMT_NV12 && hw->sw_format != AV_PIX_FMT_YUV420P)
+        return AVERROR(ENOSYS);
+
+    AVCodecContext view = *c;
+    view.hw_frames_ctx = view.hw_device_ctx = NULL;
+    view.get_buffer2 = c->internal->pb_buffer;
+    view.pix_fmt = dst->format = AV_PIX_FMT_YUV420P;
+    view.coded_width = view.width = dst->width = src->width;
+    view.coded_height = view.height = dst->height = src->height;
+    int ret = view.get_buffer2(&view, dst, 0);
+    if (ret < 0)
+        return ret;
+    if (dst->width != src->width || dst->height != src->height ||
+        dst->format != AV_PIX_FMT_YUV420P || !dst->buf[0] || !dst->data[0] ||
+        !dst->data[1] || !dst->data[2] || dst->linesize[0] < src->width ||
+        dst->linesize[1] < w || dst->linesize[2] < w)
+        return AVERROR_INVALIDDATA;
+    if (hw->sw_format == AV_PIX_FMT_YUV420P)
+        return av_hwframe_transfer_data(dst, src, 0);
+
+    // Point the NV12 transfer directly at the final luma plane. Only UV
+    // needs scratch storage. Keep both buffers referenced through the wait.
+    const int stride = FFALIGN(2*w, 64);
+    const size_t size = (size_t)stride * h;
+    AVBufferRef **scratch = &c->internal->pb_uv;
+    if (!*scratch || (*scratch)->size != size || !av_buffer_is_writable(*scratch)) {
+        av_buffer_unref(scratch);
+        *scratch = av_buffer_alloc(size);
+        if (!*scratch)
+            return AVERROR(ENOMEM);
+        if (pb_switch("PROBOOK_VIDEO_TRACE"))
+            fprintf(stderr, "probook_scratch %zu\n", size);
+    }
+    AVFrame *nv = av_frame_alloc();
+    if (!nv)
         return AVERROR(ENOMEM);
-    for (int y = 0; y < h; ++y) {
-        const uint8_t *src = host->data[1] + (ptrdiff_t)y * host->linesize[1];
-        uint8_t *u = chroma->data + (size_t)y * stride;
-        uint8_t *v = u + plane;
-        for (int x = 0; x < w; ++x) {
-            u[x] = src[2*x];
-            v[x] = src[2*x+1];
+    nv->width = src->width;
+    nv->height = src->height;
+    nv->format = AV_PIX_FMT_NV12;
+    nv->buf[0] = av_buffer_ref(dst->buf[0]);
+    nv->buf[1] = av_buffer_ref(*scratch);
+    if (!nv->buf[0] || !nv->buf[1]) {
+        av_frame_free(&nv);
+        return AVERROR(ENOMEM);
+    }
+    nv->data[0] = dst->data[0];
+    nv->linesize[0] = dst->linesize[0];
+    nv->data[1] = nv->buf[1]->data;
+    nv->linesize[1] = stride;
+    ret = av_hwframe_transfer_data(nv, src, 0);
+    if (ret >= 0) {
+        for (int y = 0; y < h; ++y) {
+            const uint8_t *uv = nv->data[1] + (size_t)y * stride;
+            uint8_t *u = dst->data[1] + (size_t)y * dst->linesize[1];
+            uint8_t *v = dst->data[2] + (size_t)y * dst->linesize[2];
+            for (int x = 0; x < w; ++x) {
+                u[x] = uv[2*x];
+                v[x] = uv[2*x+1];
+            }
         }
     }
-    av_buffer_unref(&host->buf[1]);
-    host->buf[1] = chroma;
-    host->data[1] = chroma->data;
-    host->data[2] = chroma->data + plane;
-    host->linesize[1] = host->linesize[2] = stride;
-    host->format = AV_PIX_FMT_YUV420P;
-    return 0;
+    av_frame_free(&nv);
+    return ret;
 }
 
 static int pb_receive(AVCodecContext *c, AVFrame *frame)
@@ -99,9 +149,10 @@ static int pb_receive(AVCodecContext *c, AVFrame *frame)
     const int accelerated = frame->format == AV_PIX_FMT_VULKAN && c->get_format == pb_choose;
     if (accelerated) {
         AVFrame *host = av_frame_alloc();
-        int ret = host ? av_hwframe_transfer_data(host, frame, 0) : AVERROR(ENOMEM);
-        if (ret >= 0)
-            ret = pb_split(host);
+        int ret = host ? pb_download(c, host, frame) : AVERROR(ENOMEM);
+        if (ret >= 0 && pb_switch("PROBOOK_VIDEO_TRACE"))
+            fprintf(stderr, "probook_output %s\n",
+                    host->buf[1] ? "planes" : "single");
         if (ret >= 0)
             ret = av_frame_copy_props(host, frame);
         av_frame_unref(frame);
