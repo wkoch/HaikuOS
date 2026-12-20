@@ -53,3 +53,20 @@ python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx
 O [script](../tools/ffvpx.py) verifica os hashes do [Firefox 161.0](https://archive.mozilla.org/pub/firefox/releases/161.0/source/firefox-161.0.source.tar.xz) e, na compilação para Haiku, dos [cabeçalhos libvpx 1.13.1](https://github.com/webmproject/libvpx/tree/v1.13.1). Antes de mudar a versão do pacote do laboratório, revise esses hashes, a lista de objetos x86_64, as bibliotecas extraídas em `radv-sysroot.sh` e as versões exigidas por `lab-build.sh`. A compilação rejeita divergência nos nomes dos símbolos exportados. No Linux também compara as listas de codecs com e sem `PROBOOK_VP9_BUNDLED=1`.
 
 Para distribuir a biblioteca modificada, mantenha os avisos e as licenças do FFVPX e dav1d. Disponibilize as fontes correspondentes, o [patch](firefox/ffvpx.patch) e a receita de compilação. O teste com `--ffvpx` usa apenas clipes locais. Veja [os limites das medições](../docs/graficos.md#vp9-e-memória-compartilhada-na-versão-0200).
+
+## Composição e transferência em 0.21.0
+
+Instale também `glslangValidator` e `spirv-val` no host. A compilação gera e valida o SPIR-V de [compose.comp](compose.comp) e [split.comp](split.comp) antes de incorporar os shaders nos binários. O teste nativo usa [Compose.inc](Compose.inc). A biblioteca do Firefox inclui [vulkan.patch](firefox/vulkan.patch) e [ProBookVulkan.h](firefox/ProBookVulkan.h) no libavutil da mesma compilação privada. Mantenha juntos o libavutil e o libavcodec modificados.
+
+```sh
+python3 tools/check_video.py --native
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --measure-transfer
+```
+
+O primeiro comando recompõe os quatro quadros em software e calcula as assinaturas esperadas antes de testar a GPU. A assinatura de cada linha usa FNV-1a sobre palavras RGBA de 32 bits e o resultado final usa CRC-32 sobre as 1.080 assinaturas em ordem little-endian. O relatório de composição evita uma cópia integral para a CPU. O modo independente de decodificação mantém a comparação do NV12.
+
+O segundo comando compara os planos e os tempos dos quadros decodificados com a referência por software. Exercita a separação antiga e os dois caminhos Vulkan, incluindo linhas com preenchimento e sentinelas antes e depois da imagem. Também troca resoluções em VP9 e verifica a entrega ao Firefox. O registro do Gecko confirma a imagem compartilhada. A contagem de gravações diretas ou intermediárias vem do próprio FFmpeg.
+
+A opção `--measure-transfer` mede o tempo de CPU do processo de teste com os mesmos 300 quadros VP9. Alterna a ordem de execução, descarta o primeiro par e calcula a mediana de cinco pares por tipo de alocação. Reutiliza uma imagem privada ou uma região Linux `MAP_SHARED`. A medição inclui abertura, decodificação e entrega, sem calcular os hashes de pixels e sem desenhar a página. O resultado depende da memória que o driver consegue importar. Consulte os [limites da integração](../docs/graficos.md#composição-e-transferência-na-versão-0210).
+
+A rotina `python3 tools/check_video.py --reference` verifica as referências por software no CI, inclusive em máquinas sem Vulkan. A sequência adaptativa do teste Linux percorre 360p, 720p, 360p, 480p e 360p em 150 quadros. O [patch Vulkan](firefox/vulkan.patch) também modifica o tratamento de referências VP9 no libavcodec. Em uma máquina com as camadas Khronos instaladas, use `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 python3 tools/firefox_codec.py` para verificar as operações Vulkan sem incluir o navegador nas medições.

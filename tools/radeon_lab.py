@@ -220,6 +220,22 @@ def read_report(text):
             result.append('Falha no teste Vulkan Video H.264.')
         else:
             raise ValueError('Teste de vídeo inconsistente')
+    if any(line.startswith('compose_') for line in lines):
+        state = field('compose_exit')
+        summary = field('compose_result')
+        gpu = [line for line in lines if line.startswith('compose_device ')]
+        if gpu and (gpu != ['compose_device 1636'] or field('video_library') != 'video_library ok'):
+            raise ValueError('Dispositivo de composição inconsistente')
+        if state == 'compose_exit 0' and gpu and (
+                summary == 'compose_result h264 1920x1080 frames=4 rgba=ok readback=4320'):
+            result.append('Composição Vulkan fora da tela validada em 4 quadros Full HD na Renoir. '
+                          'A conferência leu 4320 bytes por quadro.')
+        elif state == 'compose_exit 77' and summary == 'compose_result unavailable':
+            result.append('Composição Vulkan indisponível neste boot.')
+        elif state == 'compose_exit 1' and summary == 'compose_result failed':
+            result.append('Falha no teste de composição Vulkan.')
+        else:
+            raise ValueError('Teste de composição inconsistente')
     return result
 
 

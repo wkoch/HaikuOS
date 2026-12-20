@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Private libavutil. Transfer NV12 into a single, padded Gecko YUV420P image.
+#include "split.h"
+
+typedef struct PBSplit {
+    uint32_t columns, rows, y, u, v, y_stride, u_stride, v_stride;
+} PBSplit;
+
+static int pb_pipeline(VulkanDevicePriv *p, VulkanFramesPriv *fp)
+{
+    FFVulkanFunctions *vk = &p->vkctx.vkfn;
+    VkDevice dev = p->p.act_dev;
+    const VkAllocationCallbacks *alloc = p->p.alloc;
+    VkShaderModule module;
+    VkPushConstantRange range = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PBSplit) };
+    VkResult ret;
+
+    if (fp->pb_pipeline)
+        return 0;
+    VkDescriptorSetLayoutBinding bindings[3] = {
+        { 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+        { 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+        { 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+    };
+    if (!fp->pb_set) {
+        VkDescriptorSetLayout set;
+        if (vk->CreateDescriptorSetLayout(dev, &(VkDescriptorSetLayoutCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+            .bindingCount = 3, .pBindings = bindings,
+        }, alloc, &set) != VK_SUCCESS)
+            return AVERROR(ENOSYS);
+        fp->pb_set = set;
+    }
+    if (!fp->pb_layout) {
+        VkPipelineLayout layout;
+        if (vk->CreatePipelineLayout(dev, &(VkPipelineLayoutCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = 1, .pSetLayouts = &fp->pb_set,
+            .pushConstantRangeCount = 1, .pPushConstantRanges = &range,
+        }, alloc, &layout) != VK_SUCCESS)
+            return AVERROR(ENOSYS);
+        fp->pb_layout = layout;
+    }
+
+    if (vk->CreateShaderModule(dev, &(VkShaderModuleCreateInfo){
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(pb_split), .pCode = pb_split,
+    }, alloc, &module) != VK_SUCCESS)
+        return AVERROR(ENOSYS);
+    ret = vk->CreateComputePipelines(dev, VK_NULL_HANDLE, 1, &(VkComputePipelineCreateInfo){
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .layout = fp->pb_layout,
+        .stage = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main",
+        },
+    }, alloc, &fp->pb_pipeline);
+    vk->DestroyShaderModule(dev, module, alloc);
+    return ret == VK_SUCCESS ? 0 : AVERROR(ENOSYS);
+}
+
+static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
+{
+    VulkanFramesPriv *fp = hwfc->hwctx;
+    VulkanDevicePriv *p = hwfc->device_ctx->hwctx;
+    FFVulkanContext *ctx = &p->vkctx;
+    FFVulkanFunctions *vk = &ctx->vkfn;
+    AVVkFrame *frame = (AVVkFrame *)src->data[0];
+    const int w = src->width, h = src->height;
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    AVBufferRef *host = NULL;
+    VkDescriptorImageInfo views[2] = { 0 };
+    VkWriteDescriptorSet writes[3] = { 0 };
+    VkImageMemoryBarrier2 images[AV_NUM_DATA_POINTERS];
+    int count = 0, err = AVERROR(ENOSYS);
+    size_t offset[3], end = 0;
+    static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
+
+    if (!(ctx->extensions & FF_VK_EXT_PUSH_DESCRIPTOR) || !p->compute_qf ||
+        !(fp->p.usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
+        !(fp->p.img_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) ||
+        w <= 0 || h <= 0 || w > hwfc->width || h > hwfc->height ||
+        (w & 7) || (h & 1) || dst->width != w || dst->height != h ||
+        dst->hw_frames_ctx || !dst->buf[0] || dst->buf[1])
+        return AVERROR(ENOSYS);
+
+    // Validate the entire device address range before importing the allocation.
+    for (int i = 0; i < 3; i++) {
+        const int stride = dst->linesize[i], width = i ? w/2 : w, rows = i ? h/2 : h;
+        offset[i] = (uintptr_t)dst->data[i] - (uintptr_t)dst->buf[0]->data;
+        if (!dst->data[i] || ((uintptr_t)dst->data[i] & 3) ||
+            stride < width || (stride & 3) || offset[i] < end ||
+            offset[i] > dst->buf[0]->size)
+            return AVERROR(ENOSYS);
+        size_t span = (size_t)(rows-1)*stride + width;
+        if (span > dst->buf[0]->size - offset[i] || span > UINT32_MAX)
+            return AVERROR(ENOSYS);
+        end = offset[i] + span;
+    }
+
+    if (end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
+        return AVERROR(ENOSYS);
+    // Shared mappings can be valid for Gecko but ineligible for Vulkan
+    // import. Keep the shader and use a pooled host-visible buffer then.
+    const char *stage = getenv("PROBOOK_VIDEO_STAGE");
+    int direct = (ctx->extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY) &&
+        !p->avoid_host_import && !(stage && !strcmp(stage, "1")) &&
+        ff_vk_host_map_buffer(ctx, &host, dst->data[0], dst->buf[0], usage) >= 0;
+    // Serialize only lazy creation, never execution or the GPU wait.
+    pthread_mutex_lock(&init_lock);
+    int ready = pb_pipeline(p, fp) >= 0;
+    if (ready && !direct)
+        ready = ff_vk_get_pooled_buffer(ctx, &fp->pb_stage, &host, usage, NULL,
+            end - offset[0], VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | ctx->host_cached_flag) >= 0;
+    pthread_mutex_unlock(&init_lock);
+    if (!ready)
+        goto done;
+
+    FFVkBuffer *out = (FFVkBuffer *)host->data;
+    size_t base = out->virtual_offset;
+    if (base + end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
+        goto done;
+    PBSplit args = { w/4, h, base/4, (base + offset[1] - offset[0])/4,
+        (base + offset[2] - offset[0])/4, dst->linesize[0]/4,
+        dst->linesize[1]/4, dst->linesize[2]/4 };
+
+    // Sample the decoder's NV12 planes directly. No intermediate UV copy.
+    for (int i = 0; i < 2; i++) {
+        VkImageViewUsageCreateInfo use = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+        };
+        VkImageView view;
+        if (vk->CreateImageView(p->p.act_dev, &(VkImageViewCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = &use,
+            .image = frame->img[FFMIN(i, ff_vk_count_images(frame)-1)],
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = i ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8_UNORM,
+            .subresourceRange = { ff_vk_aspect_flag(src, i), 0, 1, 0, 1 },
+        }, p->p.alloc, &view) != VK_SUCCESS)
+            goto done;
+        views[i].imageView = view;
+        views[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        writes[i] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i,
+            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1,
+            .pImageInfo = &views[i],
+        };
+    }
+    VkDescriptorBufferInfo dest = { out->buf, 0, base + end - offset[0] };
+    writes[2] = (VkWriteDescriptorSet){
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 2,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1,
+        .pBufferInfo = &dest,
+    };
+    FFVkExecContext *exec = ff_vk_exec_get(ctx, &fp->compute_exec);
+    VkCommandBuffer cmd = exec->buf;
+    err = ff_vk_exec_start(ctx, exec);
+    if (err < 0)
+        goto done;
+    err = ff_vk_exec_add_dep_frame(ctx, exec, src, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    if (err < 0)
+        goto done;
+    ff_vk_frame_barrier(ctx, exec, src, images, &count,
+                        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        p->nb_img_qfs > 1 ? VK_QUEUE_FAMILY_IGNORED : p->img_qfs[0]);
+    vk->CmdPipelineBarrier2(cmd, &(VkDependencyInfo){
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = count, .pImageMemoryBarriers = images,
+    });
+    vk->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_layout, 0, 3, writes);
+    vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_pipeline);
+    vk->CmdPushConstants(cmd, fp->pb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(args), &args);
+    vk->CmdDispatch(cmd, (args.columns+15)/16, (args.rows+7)/8, 1);
+    VkMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
+    };
+    VkDependencyInfo dep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1, .pMemoryBarriers = &barrier };
+    vk->CmdPipelineBarrier2(cmd, &dep);
+    err = ff_vk_exec_submit(ctx, exec);
+    if (err < 0)
+        goto done;
+    // ff_vk_exec_wait discards the result. Do not publish stale pixels if
+    // the device was lost while the shader was in flight.
+    if (vk->WaitForFences(p->p.act_dev, 1, &exec->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        err = AVERROR_EXTERNAL;
+    ff_vk_exec_discard_deps(ctx, exec);
+    if (err >= 0 && !direct) {
+        err = ff_vk_flush_buffer(ctx, out, 0, VK_WHOLE_SIZE, 0);
+        if (err < 0)
+            goto done;
+        for (int i = 0; i < 3; i++)
+            av_image_copy_plane(dst->data[i], dst->linesize[i],
+                out->mapped_mem + (offset[i] - offset[0]), dst->linesize[i],
+                i ? w/2 : w, i ? h/2 : h);
+    }
+    const char *trace = getenv("PROBOOK_VIDEO_TRACE");
+    if (err >= 0 && trace && !strcmp(trace, "1"))
+        fprintf(stderr, "probook_transfer %s\n", direct ? "direct" : "staged");
+done:
+    for (int i = 0; i < 2; i++)
+        if (views[i].imageView)
+            vk->DestroyImageView(p->p.act_dev, views[i].imageView, p->p.alloc);
+    av_buffer_unref(&host);
+    return err;
+}

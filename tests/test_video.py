@@ -11,6 +11,7 @@ class VulkanVideo(unittest.TestCase):
         frames = vulkan_video.slices(data)
         self.assertEqual([frame[3] & 31 for frame in frames], [5, 1, 1, 1])
         self.assertEqual(len(frames), len(set(vulkan_video.CRC)))
+        self.assertEqual(len(frames), len(set(vulkan_video.COMPOSE)))
         self.assertTrue(all(len(frame) < 65536 for frame in frames))
         with self.assertRaises(ValueError):
             vulkan_video.slices(data[:-1])
@@ -93,6 +94,20 @@ class VulkanVideo(unittest.TestCase):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 radeon_lab.read_report(bad)
 
+    def test_composition(self):
+        prefix = ('sdma_library ok\nsdma_render unavailable submitted=0\nsdma_exit 77\n'
+                  'video_library ok\nvideo_decode unavailable\nvideo_exit 77\n')
+        valid = (prefix + 'compose_device 1636\ncompose_result h264 1920x1080 frames=4 rgba=ok '
+                 'readback=4320\ncompose_exit 0\nLAB_REPORT\n')
+        self.assertIn('4320 bytes', radeon_lab.read_report(valid)[-1])
+        missing = prefix + 'compose_result unavailable\ncompose_exit 77\nLAB_REPORT\n'
+        self.assertIn('indisponível', radeon_lab.read_report(missing)[-1])
+        for bad in (valid.replace('1636','7550'), valid.replace('4320','8294400'),
+                    valid.replace('compose_device 1636\n',''), valid.replace('exit 0','exit 77'),
+                    missing.replace('compose_exit 77','compose_exit 0')):
+            with self.assertRaises(ValueError):
+                radeon_lab.read_report(bad)
+
     def test_browser_playback(self):
         from tools.firefox_playback import validate
         quality = dict(width=1920, height=1080, ms=5000, total=300, dropped=1, bright=True, dark=True)
@@ -111,6 +126,15 @@ class VulkanVideo(unittest.TestCase):
         scratch = 'probook_scratch 1036800\n'
         trace = scratch + shared*300
         verify_shared(trace)
+        gpu = 'probook_transfer direct\n'
+        self.assertEqual(verify_shared((gpu + shared)*300, require_gpu=True), (300,0))
+        staged = 'probook_transfer staged\n'
+        self.assertEqual(verify_shared((staged + shared)*300, require_gpu=True), (0,300))
+        self.assertEqual(verify_shared(gpu*40 + staged*260 + shared*300, require_gpu=True), (40,260))
+        for bad in (trace, shared*300 + gpu*299, shared*300 + gpu*300 + scratch,
+                    shared*300 + (gpu*300).replace('direct','unknown',1)):
+            with self.assertRaises(ValueError):
+                verify_shared(bad, require_gpu=True)
         for bad in (shared*300, trace + scratch, trace.replace('single','planes',1),
                     trace.replace('shmem','copied',1), trace.replace('1036800','32')):
             with self.assertRaises(ValueError):

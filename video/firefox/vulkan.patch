@@ -1,0 +1,74 @@
+--- a/libavutil/hwcontext_vulkan.c
++++ b/libavutil/hwcontext_vulkan.c
+@@ -188,6 +188,10 @@
+
+     /* Temporary buffer pools */
+     AVBufferPool *tmp;
++    AVBufferPool *pb_stage;
++    VkDescriptorSetLayout pb_set;
++    VkPipelineLayout pb_layout;
++    VkPipeline pb_pipeline;
+
+     /* Modifier info list to free at uninit */
+     VkImageDrmFormatModifierListCreateInfoEXT *modifier_info;
+@@ -2940,6 +2944,13 @@
+     ff_vk_exec_pool_free(&p->vkctx, &fp->download_exec);
+
+     av_buffer_pool_uninit(&fp->tmp);
++    av_buffer_pool_uninit(&fp->pb_stage);
++    if (fp->pb_pipeline)
++        p->vkctx.vkfn.DestroyPipeline(p->p.act_dev, fp->pb_pipeline, p->p.alloc);
++    if (fp->pb_layout)
++        p->vkctx.vkfn.DestroyPipelineLayout(p->p.act_dev, fp->pb_layout, p->p.alloc);
++    if (fp->pb_set)
++        p->vkctx.vkfn.DestroyDescriptorSetLayout(p->p.act_dev, fp->pb_set, p->p.alloc);
+ }
+
+ static int vulkan_frames_init(AVHWFramesContext *hwfc)
+@@ -4954,10 +4965,15 @@
+ }
+ #endif
+
++#include "ProBookVulkan.h"
++
+ static int vulkan_transfer_data_from(AVHWFramesContext *hwfc, AVFrame *dst,
+                                      const AVFrame *src)
+ {
+     av_unused VulkanDevicePriv *p = hwfc->device_ctx->hwctx;
++
++    if (hwfc->sw_format == AV_PIX_FMT_NV12 && dst->format == AV_PIX_FMT_YUV420P)
++        return pb_transfer(hwfc, dst, (AVFrame *)src);
+
+     switch (dst->format) {
+ #if CONFIG_CUDA
+--- a/libavcodec/vulkan_vp9.c
++++ b/libavcodec/vulkan_vp9.c
+@@ -115,6 +115,10 @@
+     uint32_t frame_id_alloc_mask = 0;
+
+     const VP9Frame *pic = &s->frames[CUR_FRAME];
++    /* Key and intra-only frames do not use inter prediction. Old slots
++     * can belong to a retired video session after a resolution change. */
++    const int inter = pic->frame_header->frame_type != VP9_KEY_FRAME &&
++                      !pic->frame_header->intra_only;
+     const AVPixFmtDescriptor *pixdesc = av_pix_fmt_desc_get(avctx->sw_pix_fmt);
+     FFVulkanDecodeContext *dec = avctx->internal->hwaccel_priv_data;
+     uint8_t profile = (pic->frame_header->profile_high_bit << 1) | pic->frame_header->profile_low_bit;
+@@ -142,7 +146,7 @@
+         frame_id_alloc_mask |= (1 << slot_idx);
+     }
+
+-    for (int i = 0; i < STD_VIDEO_VP9_REFS_PER_FRAME; i++) {
++    for (int i = 0; inter && i < STD_VIDEO_VP9_REFS_PER_FRAME; i++) {
+         const int idx = pic->frame_header->ref_frame_idx[i];
+         const VP9Frame *ref_frame = &s->ref_frames[idx];
+         VP9VulkanDecodePicture *hp = ref_frame->hwaccel_picture_private;
+@@ -277,7 +281,7 @@
+         const VP9Frame *ref_frame = &s->ref_frames[idx];
+         VP9VulkanDecodePicture *hp = ref_frame->hwaccel_picture_private;
+
+-        if (!ref_frame->tf.f)
++        if (!inter || !ref_frame->tf.f)
+             ap->vp9_pic_info.referenceNameSlotIndices[i] = -1;
+         else
+             ap->vp9_pic_info.referenceNameSlotIndices[i] = hp->frame_id;

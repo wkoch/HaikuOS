@@ -175,3 +175,9 @@ O [simulador HID](../tests/hid_sim.cpp) reproduz a perda da retirada em descrito
 A [fila de relatórios](../native/ProBookPackets.h) do touchpad e da tela mantém oito posições pendentes e uma reservada ao consumidor. Ao retirar um pacote, troca a posição pronta pela posição liberada pelo consumidor anterior. A entrada ainda é copiada do buffer I²C, que o controlador reutiliza. O consumidor lê o pacote sem outra cópia. Nenhuma alocação é feita durante a entrega.
 
 O [simulador HID](../tests/hid_sim.cpp) exercita 512 ciclos de sobrecarga com pacotes de 64 bytes. Confere a ordem de saída, o descarte dos mais antigos, a integridade da posição ativa e os três bytes de proteção usados pelo leitor HID. A mudança não altera a cadência do barramento. A pausa relatada no touchpad físico ainda precisa de confirmação.
+
+## Espera do I²C na versão 0.21.0
+
+Nas leituras diretas do AMDI0010, a espera começa em 2 ms. Se uma notificação expirar com bytes disponíveis, o próximo limite cai para 250 µs. Na segunda ocorrência consecutiva, cai para 100 µs. Uma interrupção normal ou uma espera sem novos dados restaura 2 ms. O controlador continua dormindo entre as consultas e o prazo total da leitura permanece o mesmo.
+
+No [simulador](../tests/pch_sim.cpp), uma sequência de 64 bytes com todas as interrupções perdidas levou 8,45 ms de espera simulada, contra 17,75 ms na versão anterior. Com 16 bytes foram 3,65 ms. Uma parada depois de três perdas respeitou o orçamento de 56 ms para 64 bytes. O teste não reproduz o agendamento do HP nem identifica a causa das pausas de um segundo observadas no touchpad.

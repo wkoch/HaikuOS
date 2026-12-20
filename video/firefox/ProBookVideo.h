@@ -99,6 +99,12 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
     if (hw->sw_format == AV_PIX_FMT_YUV420P)
         return av_hwframe_transfer_data(dst, src, 0);
 
+    if (!dst->buf[1] && !pb_switch("PROBOOK_VIDEO_CPU_SPLIT")) {
+        ret = av_hwframe_transfer_data(dst, src, 0);
+        if (ret != AVERROR(ENOSYS))
+            return ret;
+    }
+
     // Point the NV12 transfer directly at the final luma plane. Only UV
     // needs scratch storage. Keep both buffers referenced through the wait.
     const int stride = FFALIGN(2*w, 64);

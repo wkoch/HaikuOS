@@ -18,6 +18,8 @@
         echo "video_caps_exit $?"
         /system/bin/probook-video --decode 2>> /tmp/probook-video.log
         echo "video_exit $?"
+        /system/bin/probook-video --compose 2>> /tmp/probook-video.log
+        echo "compose_exit $?"
         for file in /system/packages/{amdgpu_linux,probook_radeon,mesa_radeon,libdrm,firefox}-*.hpkg; do
             [[ -f $file ]] && echo "${file##*/}"
         done

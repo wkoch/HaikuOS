@@ -128,7 +128,7 @@ A imagem separada `probook-radeon-lab.img` usa [Haiku hrev60317 x86_64](https://
 ### Como reproduzir
 
 1. Execute `python3 tools/probook.py images` e `python3 tools/probook.py verify` para a base normal.
-2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. Para FFmpeg e FFVPX, inclua GNU Make, Perl, NASM, GNU tar com xz e binutils. O FFmpeg do host precisa dos codificadores libx264, libx265, libvpx e libaom. A primeira compilação também baixa cerca de 785 MiB de fontes do Firefox. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
+2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, spirv-val, Mako, PyYAML e packaging. Para FFmpeg e FFVPX, inclua GNU Make, Perl, NASM, GNU tar com xz e binutils. O FFmpeg do host precisa dos codificadores libx264, libx265, libvpx e libaom. A primeira compilação também baixa cerca de 785 MiB de fontes do Firefox. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
 3. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
 4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/ffmpeg-build.log`, `out/radeon-lab/ffvpx-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
 
@@ -220,3 +220,25 @@ O [FFmpeg privado](../video/firefox/ProBookVideo.h) mantém na GPU os quadros de
 Quando o Gecko confirma que recebeu a imagem compartilhada, ele dispensa a cópia posterior de três planos. Em 1920 × 1080 com 8 bits e amostragem 4:2:0, são 3.110.400 bytes visíveis por quadro, ou 186,6 MB de dados por segundo a 60 quadros/s. Esse cálculo exclui preenchimento, transferências internas do driver e composição. A transferência da GPU para memória acessível à CPU continua existindo.
 
 O teste Linux valida a decisão do Gecko pelo registro `FFmpegVideo`, compara os pixels com a CPU e verifica se a área temporária de 1.036.800 bytes é alocada uma vez por clipe Full HD. Um ensaio adicional troca a resolução de VP9 entre 360p, 720p e 360p no mesmo contexto e confere os tempos e planos dos 90 quadros.
+
+## Composição e transferência na versão 0.21.0
+
+**Composição nativa fora da tela.** O modo `probook-video --compose` usa a fila de decodificação H.264 e entrega a imagem NV12 à fila de computação por semáforo. O [shader](../video/compose.comp) lê os dois planos diretamente, converte as cores com coeficientes BT.709 de faixa limitada e mistura uma barra translúcida com progresso variável. O resultado permanece em uma textura RGBA8 local da GPU. Um segundo despacho lê a textura inteira e devolve uma assinatura de 32 bits por linha para conferência. São 4.320 bytes por quadro, contra 8.294.400 bytes caso copiássemos o RGBA inteiro. O teste independente `--decode` continua lendo o NV12 completo para conferir o decodificador.
+
+O relatório automático registra `compose_device`, `compose_result` e `compose_exit`. O código 0 exige as quatro assinaturas esperadas, 77 indica indisponibilidade e 1 indica falha. Esse teste usa uma cena fixa. A textura ainda precisa ser entregue ao compositor real para apresentar a imagem no painel. O teste não mede a taxa de atualização da tela.
+
+**Firefox.** O [FFmpeg privado](../video/firefox/ProBookVulkan.h) pede ao Gecko uma imagem compartilhada YUV420P. O [shader de transferência](../video/split.comp) lê a luminância e a cor intercalada da superfície Vulkan do decodificador e escreve Y, U e V em uma passagem. O shader respeita o espaço entre linhas e o deslocamento de cada plano. Quando a saída é compatível, deixa de existir a área UV de 1.036.800 bytes em 1080p usada pela rotina antiga. A imagem final ainda contém 3.110.400 bytes visíveis por quadro. A quantidade de bytes que atravessa fisicamente o barramento depende do driver e da arquitetura da GPU.
+
+| Registro com `PROBOOK_VIDEO_TRACE=1` | O que ocorre |
+| --- | --- |
+| `probook_transfer direct` | O driver aceitou importar a alocação. A GPU escreve diretamente nos planos finais, acessíveis à CPU. |
+| `probook_transfer staged` | A GPU escreve em memória intermediária reutilizável. A CPU copia os planos prontos para o destino. Foi o caminho observado no Firefox Linux. |
+| `probook_scratch` | A rotina antiga alocou espaço para a CPU separar a cor. Continua disponível para formatos de memória incompatíveis. |
+
+A transferência por shader exige um único bloco de destino com planos ordenados e alinhados em 4 bytes, largura múltipla de oito, altura par, imagens amostráveis e suporte a descritores Vulkan por comando. O código confere os limites antes de gravar e aguarda a GPU antes de liberar a imagem. Erros após o envio interrompem a operação. Para comparar em um processo novo, `PROBOOK_VIDEO_CPU_SPLIT=1` mantém a decodificação Vulkan e usa a separação antiga. `PROBOOK_VIDEO_STAGE=1` força o intermediário no caminho por shader. Nenhuma dessas opções altera a frequência de animação do navegador.
+
+**Próxima integração.** O Firefox pré-compilado recebe planos YUV em memória acessível à CPU. Para evitar esse retorno, o decodificador e o compositor do navegador precisam compartilhar a mesma superfície de vídeo com sincronização e controle de vida útil entre os processos. Ainda falta integrar essa entrega ao Gecko no Haiku e a apresentação ao sistema de janelas.
+
+### Troca de resolução em VP9
+
+Ao passar de 360p para 720p e depois para 480p, o FFmpeg podia informar ao Vulkan referências da sessão antiga para um quadro independente. A camada de validação registrou `VUID-vkCmdBeginVideoCodingKHR-slotIndex-07239` e a sequência ampliada reproduziu um encerramento na liberação de uma imagem. O [patch do decodificador](../video/firefox/vulkan.patch) deixa vazia a lista de referências de predição em quadros-chave e quadros exclusivamente intra. O teste passa por 854 × 480, que exige separação pela CPU, e confirma a volta ao shader em 640 × 360 sem reabrir o decodificador.

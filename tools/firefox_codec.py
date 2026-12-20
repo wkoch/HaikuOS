@@ -29,7 +29,9 @@ def prepare(work, cache, fetch):
             tar.extractall(work,filter='data')
     source = work/'ffmpeg'
     (work/f'ffmpeg-{VERSION}').rename(source)
-    subprocess.run(['git','apply',SOURCE/'ffmpeg.patch'],cwd=source,check=True)
+    subprocess.run(['git','apply',SOURCE/'ffmpeg.patch',SOURCE/'vulkan.patch'],cwd=source,check=True)
+    shutil.copyfile(SOURCE/'ProBookVulkan.h',source/'libavutil/ProBookVulkan.h')
+    vk.shader(source/'libavutil','split')
     shutil.copyfile(SOURCE/'ProBookVideo.h',source/'libavcodec/ProBookVideo.h')
 
 
@@ -80,21 +82,34 @@ def compare(folder, codec, path):
                     '-c','copy',*flags,'-f','tee','[f=framecrc]sizes|[f=data]packets'],
                    cwd=folder,check=True,timeout=60)
     reference = []
-    for mode in ('software','vulkan','shared'):
+    for mode in ('software','vulkan','cpu_split','staged','shared'):
         backend = 'software' if mode == 'software' else 'vulkan'
         env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
                    PROBOOK_VIDEO_SOFTWARE=str(int(backend == 'software')),PROBOOK_VIDEO_TRACE='1')
         env.pop('TEST_SHARED_IMAGE', None)
-        if mode == 'shared':
+        env.pop('TEST_ALLOW_PADDING', None)
+        if mode == 'cpu_split':
+            # The upstream CPU transfer can copy entire padded rows.
+            env['TEST_ALLOW_PADDING'] = '1'
+        env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
+        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode == 'cpu_split'))
+        if mode in ('shared','cpu_split','staged'):
             env['TEST_SHARED_IMAGE'] = '1'
         with (folder/'packets').open('rb') as src:
             run = subprocess.run([folder/'test',codec],stdin=src,env=env,cwd=folder,
                                  capture_output=True,text=True,timeout=90,check=True)
         rows = run.stdout.splitlines()
-        if mode == 'shared' and run.stderr.splitlines().count('probook_output single') != 300:
+        logs = run.stderr.splitlines()
+        path_name = 'direct' if mode == 'shared' else 'staged'
+        if mode in ('shared','staged') and (logs.count('probook_transfer '+path_name) != 300 or
+                                          'probook_scratch' in run.stderr):
+            raise ValueError('Transferência pela GPU incompleta')
+        if mode == 'cpu_split' and (logs.count('probook_scratch 1036800') != 1 or 'probook_transfer' in run.stderr):
+            raise ValueError('Caminho de contingência UV incorreto')
+        if mode in ('shared','cpu_split','staged') and logs.count('probook_output single') != 300:
             raise ValueError('O alocador de imagem não foi usado em todos os quadros')
         trace = f'probook_ffmpeg {codec} {backend} 1920x1080 yuv420p'
-        if len(rows) != 300 or run.stderr.splitlines().count(trace) != 300:
+        if len(rows) != 300 or logs.count(trace) != 300:
             raise ValueError(f'Caminho {codec} {backend} incompleto ou sem aceleração')
         if backend == 'software':
             reference = rows
@@ -104,14 +119,59 @@ def compare(folder, codec, path):
 
 
 
+def measure_transfer(folder):
+    """Compare CPU time with the same VP9 packets, excluding hashing and presentation."""
+    import resource
+    import statistics
+
+    def cpu_ms():
+        t = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return 1000*(t.ru_utime + t.ru_stime)
+
+    for allocation in ('private', 'shared'):
+        times = [[], []]
+        routes = set()
+        for trial in range(6):
+            for cpu in (trial % 2, 1 - trial % 2):
+                env = dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec'), TEST_SHARED_IMAGE='1',
+                           PROBOOK_VIDEO_TRACE='1', PROBOOK_VIDEO_SOFTWARE='0',
+                           PROBOOK_VIDEO_STAGE='0', PROBOOK_VIDEO_CPU_SPLIT=str(cpu))
+                with (folder/'packets').open('rb') as packets:
+                    start = cpu_ms()
+                    run = subprocess.run([folder/'test','vp9',allocation],stdin=packets,env=env,
+                                         cwd=folder,capture_output=True,text=True,timeout=90,check=True)
+                    elapsed = cpu_ms()-start
+                logs = run.stderr.splitlines()
+                if (logs.count('probook_ffmpeg vp9 vulkan 1920x1080 yuv420p') != 300 or
+                        logs.count('probook_output single') != 300):
+                    raise ValueError('Medição VP9 incompleta')
+                if cpu:
+                    if logs.count('probook_scratch 1036800') != 1:
+                        raise ValueError('Separação por CPU ausente')
+                else:
+                    paths = [line for line in logs if line.startswith('probook_transfer ')]
+                    if len(paths) != 300:
+                        raise ValueError('Separação por GPU incompleta')
+                    routes.update(paths)
+                if trial:
+                    times[cpu].append(elapsed)
+        if len(routes) != 1 or not routes <= {'probook_transfer direct','probook_transfer staged'}:
+            raise ValueError('Caminho de memória mudou durante a medição')
+        gpu, old = (round(statistics.median(values)) for values in times)
+        print(f'VP9 {allocation} {routes.pop()}, CPU em ms (separação CPU {old}, GPU {gpu})',flush=True)
+
+
 def adaptive_vp9(folder):
     # Independent keyframes at each resolution change, same decoder context.
     sizes = []
     packets = []
-    dimensions = ['640x360', '1280x720', '640x360']
+    # 854 is not divisible by eight. Exercise the CPU split and the
+    # subsequent return to GPU output without reopening libavcodec.
+    dimensions = ['640x360', '1280x720', '640x360', '854x480', '640x360']
+    count = 30 * len(dimensions)
     for index, size in enumerate(dimensions):
         clip = folder/f'vp9-{index}.webm'
-        subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',
+        subprocess.run(['ffmpeg','-nostdin','-y','-v','error','-f','lavfi','-i',
                         f'testsrc2=duration=1:size={size}:rate=30','-pix_fmt','yuv420p',
                         '-threads','3','-c:v','libvpx-vp9','-deadline','realtime',clip],
                        cwd=folder,timeout=60,check=True)
@@ -126,20 +186,34 @@ def adaptive_vp9(folder):
                 sizes.append(','.join(fields))
     (folder/'sizes').write_text('\n'.join(sizes)+'\n')
     frames = []
-    for software in (True,False):
+    for mode in ('software','vulkan','shared','staged'):
+        software = mode == 'software'
         env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
                    PROBOOK_VIDEO_SOFTWARE=str(int(software)),PROBOOK_VIDEO_TRACE='1')
         env.pop('TEST_SHARED_IMAGE',None)
+        env.pop('TEST_ALLOW_PADDING',None)
+        env['PROBOOK_VIDEO_CPU_SPLIT'] = '0'
+        env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
+        if mode in ('shared','staged'):
+            env['TEST_SHARED_IMAGE'] = '1'
         run = subprocess.run([folder/'test','vp9'],input=b''.join(packets),env=env,cwd=folder,
                              capture_output=True,timeout=60,check=True)
+        if b'Validation Error' in run.stderr or b'Validation Error' in run.stdout:
+            raise ValueError('O validador Vulkan encontrou um erro na troca de resolução VP9')
         rows = run.stdout.decode().splitlines()
-        if [line.split()[:2] for line in rows] != [[str(i),dimensions[i//30]] for i in range(90)]:
+        if [line.split()[:2] for line in rows] != [[str(i),dimensions[i//30]] for i in range(count)]:
             raise ValueError('Sequência VP9 incompleta na troca de resolução')
+        if mode in ('shared','staged'):
+            tag = b'probook_transfer direct' if mode == 'shared' else b'probook_transfer staged'
+            transfers = [line for line in run.stderr.splitlines()
+                         if line.startswith((b'probook_transfer ', b'probook_scratch '))]
+            if transfers != [tag]*90 + [b'probook_scratch 215040'] + [tag]*30:
+                raise ValueError('VP9 perdeu o caminho de transferência na troca de resolução')
         if software:
             frames = rows
-        elif frames != rows or run.stderr.count(b'probook_ffmpeg vp9 vulkan ') != 90:
+        elif frames != rows or run.stderr.count(b'probook_ffmpeg vp9 vulkan ') != count:
             raise ValueError('VP9 divergiu na troca de resolução')
-    print('VP9 adaptativo 360p → 720p → 360p, 90/90 quadros e tempos conferem',flush=True)
+    print(f'VP9 adaptativo 360p → 720p → 360p → 480p → 360p, {count}/{count} quadros e tempos conferem',flush=True)
 
 
 if __name__ == '__main__':
@@ -150,6 +224,8 @@ if __name__ == '__main__':
     parser.add_argument("--firefox", metavar="EXE", help="Testar reprodução no Firefox Linux")
     parser.add_argument("--ffvpx", action="store_true",
                         help="Recompilar FFVPX em cópia temporária do Firefox e exigir VP9 Vulkan")
+    parser.add_argument("--measure-transfer", action="store_true",
+                        help="Comparar tempo de CPU na transferência VP9 em Linux")
     args = parser.parse_args()
     if args.ffvpx and not args.firefox:
         parser.error("--ffvpx requer --firefox")
@@ -179,6 +255,8 @@ if __name__ == '__main__':
         for file in video_samples.generate(folder,include_hevc=True):
             if file.stem != 'av1':
                 compare(folder,file.stem,file)
+                if args.measure_transfer and file.stem == 'vp9':
+                    measure_transfer(folder)
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):
                 firefox_playback.run(args.firefox, folder/'codec', file)
         adaptive_vp9(folder)

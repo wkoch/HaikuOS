@@ -34,8 +34,10 @@ ProBookWaitForRx(pch_i2c_sim_info* bus, bigtime_t deadline, bigtime_t& interval)
             bytes = read32(level);
             // Lost notification with data ready. Shorten subsequent waits
             // only for this transfer. Never busy-poll a stalled controller.
-            if (result != B_OK && bytes != 0)
-                interval = 250;
+            if (result == B_OK || bytes == 0)
+                interval = 2000;
+            else
+                interval = interval == 2000 ? 250 : 100;
         }
         write32(mask, 0);
         if (ProBookRxFailed(bus->registers)) {

@@ -1,0 +1,35 @@
+// Offscreen 8-bit BT.709 limited-range video and translucent playback controls.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=16, local_size_y=8) in;
+layout(binding=0) uniform texture2D luma;
+layout(binding=1) uniform texture2D chroma;
+layout(binding=2, rgba8) uniform image2D canvas;
+layout(binding=3, std430) writeonly buffer Checks { uint rows[]; };
+layout(push_constant) uniform Controls { uint progress; uint verify; };
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(canvas);
+    if (verify != 0u) {
+        // Read every pixel back from the composed image on the device.
+        int y = at.y * 16 + at.x;
+        if (y >= size.y) return;
+        uint hash = 2166136261u;
+        for (int x = 0; x < size.x; x++)
+            hash = (hash ^ packUnorm4x8(imageLoad(canvas, ivec2(x,y)))) * 16777619u;
+        rows[y] = hash;
+        return;
+    }
+    if (any(greaterThanEqual(at, size))) return;
+    int y = int(round(texelFetch(luma, at, 0).r * 255.0)) - 16;
+    ivec2 uv = ivec2(round(texelFetch(chroma, at / 2, 0).rg * 255.0)) - 128;
+    ivec3 rgb = 298*y + ivec3(459*uv.y, -55*uv.x - 136*uv.y, 541*uv.x);
+    rgb = clamp((rgb + 128) >> 8, 0, 255);
+    if (at.y >= size.y - 88 && at.y < size.y - 40 && at.x >= 80 && at.x < size.x - 80) {
+        rgb = (rgb + 3*ivec3(18,26,34) + 2) / 4;
+        if (abs(at.y - (size.y - 64)) < 4 && at.x >= 96 && at.x < size.x - 96)
+            rgb = uint(at.x - 96) < progress ? ivec3(20,210,180) : ivec3(160);
+    }
+    imageStore(canvas, at, vec4(rgb, 255) / 255.0);
+}

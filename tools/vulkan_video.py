@@ -4,6 +4,8 @@ import hashlib
 import re
 import shutil
 import subprocess
+import struct
+import tempfile
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +13,22 @@ VERSION = '1.4.321'
 HEADERS = f'Vulkan-Headers-{VERSION}'
 DIGEST = '7c1874f9186d9e7d5245e279cdccaa77a66ed8f52871b428630aeb771dc7623c'
 STREAM = ROOT/'video/scroll.h264'
+COMPOSE = [0x9e1e22c5, 0x5b890871, 0x0b8c4859, 0x114070b2]
 CRC = [0x98ade048, 0x6008a8b1, 0x353eb58f, 0x40b75ec7]
+
+
+def shader(folder, name):
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp)/'kernel.spv'
+        subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',
+                        ROOT/'video'/(name+'.comp'),'-o',binary],check=True)
+        subprocess.run(['spirv-val','--target-env','vulkan1.2',binary],check=True)
+        words = [f'0x{word:08x}' for word, in struct.iter_unpack('<I',binary.read_bytes())]
+        with (folder/(name+'.h')).open('w') as out:
+            print('static const uint32_t pb_'+name+'[] = {', file=out)
+            for i in range(0,len(words),8):
+                print(','.join(words[i:i+8])+',',file=out)
+            print('};',file=out)
 
 
 def slices(stream):
@@ -35,6 +52,8 @@ def stage(folder, cache, fetch):
             path = folder/relative
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(tar.extractfile(member).read())
+    shader(folder,'compose')
+    shutil.copyfile(ROOT/'video/Compose.inc', folder/'Compose.inc')
     shutil.copyfile(ROOT/'video/Decode.cpp', folder/'Decode.cpp')
     with (folder/'Scroll.h').open('w') as header:
         frames = slices(STREAM.read_bytes())
@@ -45,7 +64,7 @@ def stage(folder, cache, fetch):
             print('};', file=header)
         print('static const Frame clip[] = {', file=header)
         for n, crc in enumerate(CRC):
-            print(f'    {{slice{n}, sizeof(slice{n}), {crc}u}},', file=header)
+            print(f'    {{slice{n}, sizeof(slice{n}), {crc}u, {COMPOSE[n]}u}},', file=header)
         print('};', file=header)
 
 

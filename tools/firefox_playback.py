@@ -42,12 +42,19 @@ def validate(result, trace, codec='h264'):
     return result['dropped']
 
 
-def verify_shared(trace):
+def verify_shared(trace, require_gpu=False):
     # Require Gecko itself to confirm use of its ImageBufferWrapper.
     if (trace.splitlines().count('probook_output single') != 300 or
             trace.count('Create a video data from a shmem image=') != 300):
         raise ValueError('Firefox não confirmou 300 imagens em memória compartilhada')
     allocations = [line for line in trace.splitlines() if line.startswith('probook_scratch ')]
+    transfers = [line for line in trace.splitlines() if line.startswith('probook_transfer ')]
+    if transfers or require_gpu:
+        direct = transfers.count('probook_transfer direct')
+        staged = transfers.count('probook_transfer staged')
+        if allocations or len(transfers) != 300 or direct + staged != 300:
+            raise ValueError(f'Separação pela GPU incompleta ({len(transfers)} transferências)')
+        return direct, staged
     if allocations != ['probook_scratch 1036800']:
         raise ValueError(f'Esperava uma única alocação UV em 1080p, obtive {len(allocations)}')
 
@@ -87,7 +94,8 @@ def run(executable, libraries, clip):
             'user_pref("datareporting.policy.dataSubmissionEnabled",false);\n'
             'user_pref("media.autoplay.default",0);\n')
         env = dict(os.environ, LD_LIBRARY_PATH=str(libraries), PROBOOK_VIDEO_TRACE='1',
-                   PROBOOK_VIDEO_SOFTWARE='0', PROBOOK_VP9_BUNDLED='0', MOZ_LOG='FFmpegVideo:5')
+                   PROBOOK_VIDEO_SOFTWARE='0', PROBOOK_VIDEO_CPU_SPLIT='0',
+                   PROBOOK_VIDEO_STAGE='0', PROBOOK_VP9_BUNDLED='0', MOZ_LOG='FFmpegVideo:5')
         url = f'http://127.0.0.1:{server.server_port}{prefix}'
         log = profile/'playback.log'
         with log.open('w') as output, subprocess.Popen(
@@ -107,5 +115,5 @@ def run(executable, libraries, clip):
                         process.kill()
         trace = log.read_text(errors='replace')
         dropped = validate(result, trace, clip.stem)
-        verify_shared(trace)
-        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, {dropped} descartados, imagens compartilhadas OK, 1 alocação UV')
+        direct, staged = verify_shared(trace, require_gpu=True)
+        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, descartes {dropped}, imagens compartilhadas OK, separação UV na GPU, {direct} diretas e {staged} intermediárias')

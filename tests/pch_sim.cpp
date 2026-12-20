@@ -47,7 +47,7 @@ struct Model {
     unsigned issued = 0, consumed = 0, stop = 0, waits = 0;
     bool instant = true, abort = false, blocked = false;
     // Inject a single byte at each possible position in the transfer.
-    enum Event { None, OnEnable, LostIRQ, Abort, Stall } event = None;
+    enum Event { None, OnEnable, LostIRQ, Abort, Stall, LostThenStall } event = None;
     unsigned position = 0;
     bool registered = false;
     std::deque<uint8> tx, rx;
@@ -105,13 +105,15 @@ struct ConditionVariableEntry {
         if (m.event != Model::None) {
             assert(m.registered && m.mask == PCH_IC_INTR_STAT_RX_FULL && us <= 2000);
             const bool inject = m.position == m.consumed;
-            if (inject && m.event == Model::Stall) {
+            if ((inject && m.event == Model::Stall)
+                || (m.event == Model::LostThenStall && m.consumed >= m.position)) {
                 m.now += us;
                 return B_ERROR;
             }
             if (inject && m.event == Model::Abort) m.abort = true;
             m.arrive();
-            const bool lost = inject && m.event == Model::LostIRQ;
+            const bool lost = (inject && m.event == Model::LostIRQ)
+                || m.event == Model::LostThenStall;
             m.now += lost ? us : 25;
             return lost ? B_ERROR : B_OK;
         }
@@ -203,9 +205,17 @@ int main() {
     m = Model();
     m.blocked = true;
     assert(transfer(8) == B_ERROR && !m.mask && m.now == 42000);
+    for (unsigned size : {16u, 64u}) {
+        m = Model();
+        m.instant = false;
+        assert(transfer(size) == B_OK && m.now == 2000 + 250 + (size-2)*100);
+        assert(!m.mask && !m.registered && m.waits == size);
+        printf("All %u notifications missed: %lld us\n", size, (long long)m.now);
+    }
     m = Model();
     m.instant = false;
-    assert(transfer(64) == B_OK && m.now == 2000 + 63*250);
+    m.event = Model::LostThenStall;
+    m.position = 3;
+    assert(transfer(64) == B_ERROR && m.now == 56000 && m.waits <= 31);
     assert(!m.mask && !m.registered);
-    printf("All 64 notifications missed: %lld us, stall budget 56000 us\n", (long long)m.now);
 }

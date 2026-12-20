@@ -1,5 +1,6 @@
 """Compare Linux Vulkan Video to software. No GPU is needed by the CI unit tests."""
 import argparse
+from functools import lru_cache
 from pathlib import Path
 import re
 import statistics
@@ -13,13 +14,40 @@ else:
     import video_samples, vulkan_video, radeon_lab
 
 
-def verify_clip():
+def composition_crc(nv12, frame):
+    # Independent CPU reference. Cache the common YUV tuples of the scroll clip.
+    @lru_cache(maxsize=65536)
+    def pixel(y, u, v, overlay):
+        y, u, v = (y-16)*298, u-128, v-128
+        c = [max(0, min(255, (y+d+128)//256)) for d in (459*v,-55*u-136*v,541*u)]
+        if overlay:
+            c = [(a+3*b+2)//4 for a,b in zip(c,(18,26,34))]
+        return int.from_bytes(bytes(c+[255]),'little')
+
+    hashes = bytearray()
+    for y in range(1080):
+        uv = 1920 * (1080+y//2)
+        checksum = 2166136261
+        for x in range(1920):
+            if 1013 <= y <= 1019 and 96 <= x < 1824:
+                c = 0xffb4d214 if x < 96 + 432*(frame+1) else 0xffa0a0a0
+            else:
+                i = uv + (x & ~1)
+                c = pixel(nv12[1920*y+x],nv12[i],nv12[i+1],992 <= y < 1040 and 80 <= x < 1840)
+            checksum = ((checksum ^ c)*16777619) & 0xffffffff
+        hashes.extend(checksum.to_bytes(4,'little'))
+    return zlib.crc32(hashes)
+
+
+def verify_clip(compose=False):
     data = subprocess.check_output(['ffmpeg', '-nostdin', '-v', 'error', '-hwaccel', 'none',
                                     '-i', vulkan_video.STREAM, '-pix_fmt', 'nv12', '-f', 'rawvideo', '-'],
                                    timeout=30)
     size = 1920 * 1080 * 3 // 2
     if len(data) != 4*size or [zlib.crc32(data[i:i+size]) for i in range(0, len(data), size)] != vulkan_video.CRC:
         raise ValueError('Referência NV12 incorreta')
+    if compose and [composition_crc(data[i*size:(i+1)*size],i) for i in range(4)] != vulkan_video.COMPOSE:
+        raise ValueError('Referência de composição incorreta')
 
 
 def frames(text):
@@ -72,9 +100,14 @@ def check(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples', type=Path, help='Reutilizar diretório de amostras locais')
-    parser.add_argument('--native', action='store_true', help='Testar o decodificador C++ do Haiku')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--reference', action='store_true', help='Conferir NV12 e composição em software')
+    mode.add_argument('--native', action='store_true', help='Testar o decodificador C++ do Haiku')
     args = parser.parse_args()
-    verify_clip()
+    verify_clip(args.native or args.reference)
+    if args.reference:
+        print('Referências NV12 e RGBA conferem nos quatro quadros.')
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory() as tmp:
         if args.native:
             test = vulkan_video.compile_native(Path(tmp),radeon_lab.probook.CACHE/'radeon',radeon_lab.fetch)
@@ -82,7 +115,11 @@ if __name__ == '__main__':
                 status = subprocess.run([test,option],timeout=10).returncode
                 if status:
                     raise SystemExit(status)
-            raise SystemExit(subprocess.run([test,'--decode'],timeout=30).returncode)
+            for option in ('--decode','--compose'):
+                status = subprocess.run([test,option],timeout=30).returncode
+                if status:
+                    raise SystemExit(status)
+            raise SystemExit(0)
         paths = ([args.samples/name for name in ('h264.mp4','hevc.mp4','vp9.webm','av1.webm')]
                  if args.samples else video_samples.generate(tmp, include_hevc=True))
         for path in paths:

@@ -3,6 +3,8 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/md5.h>
 
@@ -15,22 +17,54 @@ static enum AVPixelFormat software(AVCodecContext *c, const enum AVPixelFormat *
     return AV_PIX_FMT_NONE;
 }
 
+// Optional Linux timing pass. Keep one allocation across synchronous
+// downloads, and fail if a previous frame is still in use.
+static AVBufferRef *pool;
+static const char *timing;
+
+static void release_mapping(void *size, uint8_t *data)
+{
+    munmap(data, (uintptr_t)size);
+}
+
+static AVBufferRef *reuse(size_t size)
+{
+    if (!pool) {
+        if (!strcmp(timing, "shared")) {
+            void *ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+            if (ptr == MAP_FAILED) return NULL;
+            pool = av_buffer_create(ptr, size, release_mapping, (void *)size, 0);
+            if (!pool) munmap(ptr, size);
+        } else {
+            pool = av_buffer_alloc(size);
+        }
+    }
+    if (!pool || pool->size != size || !av_buffer_is_writable(pool)) return NULL;
+    return av_buffer_ref(pool);
+}
+
 // Simulate Gecko allocating a single image with padded strides. The
 // hardware decoder must not request these planes for its references.
 static int shared_image(AVCodecContext *c, AVFrame *frame, int flags)
 {
     (void)flags;
     if (c->hw_frames_ctx || c->pix_fmt != AV_PIX_FMT_YUV420P ||
-        frame->format != c->pix_fmt || frame->width != 1920 || frame->height != 1080)
+        frame->format != c->pix_fmt || frame->width <= 0 || frame->width > 1920 ||
+        frame->height <= 0 || frame->height > 1080)
         return AVERROR_INVALIDDATA;
-    const int y = 1984 * 1088, uv = 1024 * 544;
-    frame->buf[0] = av_buffer_alloc(y + 2 * uv);
+    const int rows = (frame->height + 15) & ~15;
+    const int pitch = ((frame->width + 63) & ~63) + 64;
+    const int stride = ((frame->width/2 + 63) & ~63) + 64;
+    const int y = pitch * rows, uv = stride * (rows/2);
+    const size_t size = 64 + y + 2 * uv + 64;
+    frame->buf[0] = timing ? reuse(size) : av_buffer_alloc(size);
     if (!frame->buf[0]) return AVERROR(ENOMEM);
-    frame->data[0] = frame->buf[0]->data;
+    if (!timing) memset(frame->buf[0]->data, 0xa5, size);
+    frame->data[0] = frame->buf[0]->data + 64;
     frame->data[1] = frame->data[0] + y;
     frame->data[2] = frame->data[1] + uv;
-    frame->linesize[0] = 1984;
-    frame->linesize[1] = frame->linesize[2] = 1024;
+    frame->linesize[0] = pitch;
+    frame->linesize[1] = frame->linesize[2] = stride;
     return 0;
 }
 
@@ -40,6 +74,17 @@ static int receive(AVCodecContext *c, AVFrame *frame)
     while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
         if (frame->format != AV_PIX_FMT_YUV420P || frame->width <= 0 || frame->height <= 0)
             return AVERROR_INVALIDDATA;
+        if (timing) {
+            av_frame_unref(frame);
+            continue;
+        }
+        const int shared = getenv("TEST_SHARED_IMAGE") != NULL;
+        if (shared) {
+            const AVBufferRef *buf = frame->buf[0];
+            for (int j = 0; j < 64; ++j)
+                if (buf->data[j] != 0xa5 || buf->data[buf->size-1-j] != 0xa5)
+                    return AVERROR_INVALIDDATA;
+        }
         struct AVMD5 *md = av_md5_alloc();
         if (!md) return AVERROR(ENOMEM);
         av_md5_init(md);
@@ -50,8 +95,16 @@ static int receive(AVCodecContext *c, AVFrame *frame)
                 av_free(md);
                 return AVERROR_INVALIDDATA;
             }
-            for (int y = 0; y < h; ++y)
-                av_md5_update(md, frame->data[i] + y * frame->linesize[i], w);
+            for (int y = 0; y < h; ++y) {
+                const uint8_t *row = frame->data[i] + y * frame->linesize[i];
+                av_md5_update(md, row, w);
+                if (shared && !(frame->width & 7) && !getenv("TEST_ALLOW_PADDING"))
+                    for (int j = w; j < frame->linesize[i]; ++j)
+                        if (row[j] != 0xa5) {
+                            av_free(md);
+                            return AVERROR_INVALIDDATA;
+                        }
+            }
         }
         uint8_t digest[16];
         av_md5_final(md, digest);
@@ -66,7 +119,9 @@ static int receive(AVCodecContext *c, AVFrame *frame)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 2 && (argc != 3 || (strcmp(argv[2], "shared") && strcmp(argv[2], "private"))))
+        return 2;
+    if (argc == 3) timing = argv[2];
     const AVCodec *codec = avcodec_find_decoder_by_name(argv[1]);
     AVCodecContext *c = avcodec_alloc_context3(codec);
     AVFrame *frame = av_frame_alloc();
@@ -97,5 +152,6 @@ end:
     av_packet_free(&packet);
     av_frame_free(&frame);
     avcodec_free_context(&c);
+    av_buffer_unref(&pool);
     return ok ? 0 : 1;
 }

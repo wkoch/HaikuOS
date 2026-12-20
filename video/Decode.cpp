@@ -13,8 +13,9 @@ namespace {
 constexpr uint32_t width = 1920, height = 1080, coded = 1088;
 constexpr size_t bytes = width * height * 3 / 2;
 constexpr VkFormat format = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-struct Frame { const uint8_t* data; size_t size; uint32_t crc; };
+struct Frame { const uint8_t* data; size_t size; uint32_t crc, composed; };
 #include "Scroll.h"
+#include "compose.h"
 
 #define ENTRY_POINTS(X) \
     X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceMemoryProperties) \
@@ -30,6 +31,11 @@ struct Frame { const uint8_t* data; size_t size; uint32_t crc; };
     X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) \
     X(CreateImageView) X(DestroyImageView) X(CreateBuffer) X(DestroyBuffer) \
     X(GetBufferMemoryRequirements) X(BindBufferMemory) X(CreateSemaphore) X(DestroySemaphore) \
+    X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) \
+    X(DestroyDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) \
+    X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateShaderModule) X(DestroyShaderModule) \
+    X(CreateComputePipelines) X(DestroyPipeline) X(CmdBindDescriptorSets) X(CmdBindPipeline) \
+    X(CmdPushConstants) X(CmdDispatch) \
     X(CreateFence) X(DestroyFence) X(QueueSubmit) X(WaitForFences)
 
 #define DECLARE(fn) PFN_vk##fn fn = nullptr;
@@ -69,7 +75,11 @@ struct Decoder {
     VkBuffer source{}, readback{};
     uint8_t *input{}, *pixels{};
     VkDeviceSize alignment{};
-    bool pending = false;
+    bool pending = false, compose = false;
+    VkImage canvas{};
+    VkDescriptorSet descriptors{};
+    VkPipelineLayout pipelineLayout{};
+    VkPipeline pipeline{};
 
     ~Decoder() { if (pending) DeviceWaitIdle(device); }
 
@@ -102,7 +112,7 @@ struct Decoder {
     {
         uint32_t n = 0;
         gpu = SelectDevice(instance);
-        printf("video_device %04x\n", deviceID);
+        printf("%s_device %04x\n", compose ? "compose" : "video", deviceID);
         GetPhysicalDeviceMemoryProperties(gpu, &memory);
         const char* extensions[] = {"VK_KHR_video_queue", "VK_KHR_video_decode_queue",
             "VK_KHR_video_decode_h264"};
@@ -127,7 +137,7 @@ struct Decoder {
             if ((flags & VK_QUEUE_VIDEO_DECODE_BIT_KHR)
                 && (video[i].videoCodecOperations & VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR))
                 families[0] = i;
-            if (flags & VK_QUEUE_GRAPHICS_BIT) families[1] = i;
+            if ((flags & VK_QUEUE_GRAPHICS_BIT) && (!compose || (flags & VK_QUEUE_COMPUTE_BIT))) families[1] = i;
         }
         REQUIRE(families[0] != ~0u && families[1] != ~0u && families[0] != families[1]);
         const float priority = 0.5f;
@@ -250,6 +260,10 @@ struct Decoder {
         ci.pNext = stream ? &profiles : nullptr;
         ci.usage = stream ? VK_BUFFER_USAGE_VIDEO_DECODE_SRC_BIT_KHR : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         ci.size = stream ? 65536 : bytes;
+        if (!stream && compose) {
+            ci.size = height*sizeof(uint32_t);
+            ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        }
         CHECK(CreateBuffer(device, &ci, nullptr, &buffer));
         cleanup.actions.emplace_back([this,buffer]{ DestroyBuffer(device, buffer, nullptr); });
         VkMemoryRequirements req{};
@@ -275,6 +289,10 @@ struct Decoder {
         ci.usage = reference ? VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR
             : VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (!reference) {
+            if (compose) {
+                ci.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+                ci.usage = VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_SAMPLED_BIT;
+            }
             ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
             ci.queueFamilyIndexCount = 2;
             ci.pQueueFamilyIndices = families;
@@ -297,6 +315,9 @@ struct Decoder {
         std::iter_swap(cleanup.actions.end()-2, cleanup.actions.end()-1);
         CHECK(BindImageMemory(device, image, mem, 0));
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        VkImageViewUsageCreateInfo use{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+        use.usage = VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR;
+        if (compose && !reference) vi.pNext = &use;
         vi.image = image;
         vi.viewType = reference ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
         vi.format = format;
@@ -414,6 +435,8 @@ struct Decoder {
         return cmd;
     }
 
+#include "Compose.inc"
+
     void Test()
     {
         Session();
@@ -421,6 +444,7 @@ struct Decoder {
         Image(output, false);
         input = Buffer(source, true);
         pixels = Buffer(readback, false);
+        if (compose) SetupComposition();
         VkSemaphore ready{};
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         CHECK(CreateSemaphore(device, &si, nullptr, &ready));
@@ -438,7 +462,7 @@ struct Decoder {
             memset(input, 0, length);
             memcpy(input, frame.data, frame.size);
             auto decode = Decode(number, length);
-            auto copy = Copy();
+            auto copy = compose ? Compose(number) : Copy();
             VkFence done{};
             VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
             CHECK(CreateFence(device, &fi, nullptr, &done));
@@ -460,9 +484,11 @@ struct Decoder {
             CHECK(WaitForFences(device, 1, &done, VK_TRUE, 3000000000ULL));
             pending = false;
             uint32_t crc = ~0u;
-            for (size_t i = 0; i < bytes; ++i) crc = table[(crc ^ pixels[i]) & 255] ^ (crc >> 8);
-            if (~crc != frame.crc) {
-                fprintf(stderr, "Frame %d CRC %08x expected %08x\n", number, ~crc, frame.crc);
+            const size_t lengthRead = compose ? height*sizeof(uint32_t) : bytes;
+            const uint32_t expected = compose ? frame.composed : frame.crc;
+            for (size_t i = 0; i < lengthRead; ++i) crc = table[(crc ^ pixels[i]) & 255] ^ (crc >> 8);
+            if (~crc != expected) {
+                fprintf(stderr, "Frame %d CRC %08x expected %08x\n", number, ~crc, expected);
                 throw 1;
             }
             ++number;
@@ -504,7 +530,7 @@ struct Decoder {
     }
 };
 
-void Run(bool libraryOnly, bool capsOnly)
+void Run(bool libraryOnly, bool capsOnly, bool compose)
 {
     Resources loader;
     void* handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -548,6 +574,7 @@ void Run(bool libraryOnly, bool capsOnly)
     }
     ENTRY_POINTS(LOAD)
 #undef LOAD
+    decoder.compose = compose;
     decoder.Open(instance);
     decoder.Test();
 }
@@ -557,17 +584,22 @@ int main(int argc, char** argv)
 {
     bool library = argc == 2 && !strcmp(argv[1], "--library");
     bool caps = argc == 2 && !strcmp(argv[1], "--caps");
-    if (!library && !caps && !(argc == 2 && !strcmp(argv[1], "--decode"))) return 2;
+    bool compose = argc == 2 && !strcmp(argv[1], "--compose");
+    if (!library && !caps && !compose && !(argc == 2 && !strcmp(argv[1], "--decode"))) return 2;
     try {
-        Run(library, caps);
+        Run(library, caps, compose);
         if (library)
             puts("video_library ok");
+        else if (compose)
+            puts("compose_result h264 1920x1080 frames=4 rgba=ok readback=4320");
         else if (!caps)
             puts("video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok");
         return 0;
     } catch (int code) {
         if (library)
             puts("video_library unavailable");
+        else if (compose)
+            puts(code == 77 ? "compose_result unavailable" : "compose_result failed");
         else if (caps)
             puts(code == 77 ? "video_caps unavailable" : "video_caps failed");
         else

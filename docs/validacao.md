@@ -124,3 +124,37 @@ A [imagem Radeon](graficos.md#firefox-e-vulkan-video-na-versão-0190) tem um tes
 | Beta 6 no QEMU | As duas imagens iniciaram por USB e NVMe. O Firefox registrou 60,1 chamadas de animação por segundo. Em 300 quadros por vídeo, houve seis descartes em H.264 e zero em VP9 e AV1. O teste de áudio reconheceu o sinal sintético em 38 janelas. |
 
 Os clipes de 1080p60 duram cinco segundos cada. O resultado em uma execução não garante reprodução contínua sem perdas. O teste de vídeo no Haiku virtual não mede a aceleração na Renoir. O teste de áudio usa um sinal gerado pelo host e não confirma a captura da voz no HP.
+
+## Resultados de 0.21.0
+
+| Ambiente | Evidência e limites |
+| --- | --- |
+| Radeon Navi 48 em Linux, composição fora da tela | O teste H.264 conferiu os quatro quadros NV12 e a composição RGBA de vídeo com controles. Para validar o RGBA, a CPU leu 4.320 bytes por quadro. O teste não apresenta a imagem no painel. |
+| Firefox 162 em uma cópia temporária no Linux | H.264, HEVC e VP9 entregaram 300 quadros Vulkan por clipe em 1080p60. Os 900 quadros passaram pelo intermediário e o Gecko confirmou as 900 imagens compartilhadas. A execução final não teve descartes. Em uma rodada anterior houve 17 descartes em VP9. Os clipes duram cinco segundos. |
+| FFmpeg privado na Navi 48 | Os pixels e tempos dos três codecs coincidiram com a decodificação por software. Os caminhos de escrita direta e intermediária passaram na validação Vulkan. A troca de resolução em VP9 incluiu 854 × 480 e a retomada da conversão pela GPU. Após a correção, 24 sequências de 150 quadros produziram o mesmo resultado sem o erro de referência Vulkan. |
+| Haiku hrev60317, QEMU sem Radeon | O laboratório inicializou e o Firefox 161 reproduziu os cinco clipes. O log confirmou 60 quadros por software para H.264, HEVC e VP9. A consulta de capacidades, a decodificação Vulkan e a composição retornaram 77, como esperado em uma VM sem GPU AMD. |
+| Haiku beta 6 em QEMU | As duas imagens iniciaram por USB e NVMe emulados. O Firefox registrou 60,1 chamadas de animação por segundo e a gravação detectou o tom sintético em 39 janelas. |
+| Simulador I²C | No cenário de 64 interrupções perdidas, a espera passou de 17,75 para 8,45 ms. A parada do controlador durante a leitura respeitou o limite de 56 ms. |
+
+### Tempo de CPU no ensaio isolado de VP9
+
+A última execução de `python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --measure-transfer` mediu a mediana de cinco passagens por 300 quadros no processo de teste, com uma imagem reutilizada. A decodificação foi pela GPU em todas as passagens.
+
+| Memória do destino | Separação por CPU | Separação por GPU |
+| --- | ---: | ---: |
+| Privada, com escrita direta | 81 ms | 54 ms |
+| Compartilhada, com cópia intermediária | 133 ms | 127 ms |
+
+Na memória compartilhada, outra rodada marcou 135 ms e 136 ms. Essa variação impede concluir que houve economia de CPU no caminho usado pelo Firefox. O ensaio exclui a renderização da página, o áudio e a apresentação. Também não mede temperatura ou bateria no ProBook.
+
+## Quando migrar para o SSD
+
+**A versão 0.21.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+
+Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
+
+1. **Integrar o vídeo à apresentação.** O compositor do Firefox precisa consumir a superfície do decodificador sem a cópia intermediária e entregar o resultado à tela. Validar retomada após troca de resolução e caminho por software em caso de indisponibilidade.
+2. **Consolidar o suporte físico em uma imagem.** Verificar o boot com a Renoir, os cliques e movimentos do touchpad, os toques, a voz no microfone, o Bluetooth, o brilho e a recuperação após suspensão. A beta 6 e o laboratório usam kernels diferentes. Um resultado em uma dessas imagens não aprova a outra.
+3. **Confirmar uso diário e recuperação.** Comparar com Linux no mesmo HP, com os mesmos sites, clipes, brilho e duração. Observar fluidez sustentada, temperatura, bateria, reconexão da rede, reinicializações, NVMe e recuperação de backup. Acompanhar também rotação, câmera, leitor de cartões e biometria para a meta de suporte completo.
+
+Para minimizar testes físicos, o painel mantém o histórico das rodadas em uma sessão e o laboratório produz seu relatório Radeon automaticamente. Não é preciso repetir a coleta inicial do Linux a cada versão.

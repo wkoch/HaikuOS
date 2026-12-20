@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=16, local_size_y=8) in;
+layout(binding=0) uniform texture2D luma;
+layout(binding=1) uniform texture2D chroma;
+layout(binding=2, std430) writeonly buffer Image { uint words[]; };
+layout(push_constant) uniform Params {
+    uint columns, rows;
+    uint yOffset, uOffset, vOffset;
+    uint yStride, uStride, vStride;
+} p;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+    if (x >= p.columns || y >= p.rows) return;
+    ivec2 pos = ivec2(4*x, y);
+    vec4 l;
+    for (int i = 0; i < 4; ++i)
+        l[i] = texelFetch(luma, pos + ivec2(i,0), 0).r;
+    words[p.yOffset + y*p.yStride + x] = packUnorm4x8(l);
+
+    if (x >= p.columns/2 || y >= p.rows/2) return;
+    vec4 u, v;
+    for (int i = 0; i < 4; ++i) {
+        vec2 uv = texelFetch(chroma, pos + ivec2(i,0), 0).rg;
+        u[i] = uv.r;
+        v[i] = uv.g;
+    }
+    words[p.uOffset + y*p.uStride + x] = packUnorm4x8(u);
+    words[p.vOffset + y*p.vStride + x] = packUnorm4x8(v);
+}

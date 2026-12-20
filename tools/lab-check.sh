@@ -39,6 +39,8 @@ grep -qx 'video_caps_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_caps unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_decode unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'compose_result unavailable' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'compose_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 test -f /system/apps/Firefox/lib/libavcodec.so.63
 test -f /system/apps/Firefox/lib/libavutil.so.61
 test -f /system/lib/libavcodec.so.60
