@@ -199,6 +199,26 @@ int main()
     assert(drag.Feed(1,b) && !drag.event.buttons && !drag.touch.pending);
     assert(!drag.Feed(1,b)); // The remaining finger was already held.
     assert(!drag.Feed(0,up) && drag.Feed(1,b));
+    // A held contact survives a drag, then its lift shares the next tap.
+    for (unsigned slots : {1u, 2u}) {
+        for (bool reversed : {false, true}) {
+            Screen s(slots);
+            const Finger lift{0,38,0,0}, next{1,55,1400,700};
+            auto pair = [&](Finger first, Finger second) {
+                if (slots == 2)
+                    return s.Feed(2, first, second);
+                assert(!s.Feed(2, first));
+                return s.Feed(0, second);
+            };
+            assert(s.Feed(1,a) && pair(a,b));
+            assert(s.Feed(1,b) && !s.event.buttons && !s.touch.pending);
+            assert(!s.Feed(1,b) && !pair(up,b));
+            assert(pair(reversed ? next : lift, reversed ? lift : next));
+            assert(s.event.clicks == 1 && s.event.xpos == 1400/4095.f);
+            assert(s.Feed(1,next) && !s.event.clicks);
+            assert(s.Feed(0,up) && !s.event.buttons);
+        }
+    }
     Sweep(1);
     Sweep(2);
     puts("1024 sequences of nine touches and releases OK");

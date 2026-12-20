@@ -1,32 +1,56 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef BYTE_EDGES
+#extension GL_EXT_shader_8bit_storage : require
+#endif
 layout(local_size_x=16, local_size_y=8) in;
 layout(binding=0) uniform texture2D luma;
 layout(binding=1) uniform texture2D chroma;
 layout(binding=2, std430) writeonly buffer Image { uint words[]; };
+#ifdef BYTE_EDGES
+// Alias the destination for the last 1..3 bytes. Each invocation owns
+// a disjoint interval, including the short word before row padding.
+layout(binding=2, std430) writeonly buffer Edges { uint8_t bytes[]; };
+#endif
 layout(push_constant) uniform Params {
-    uint columns, rows;
+    uint width, rows;
     uint yOffset, uOffset, vOffset;
     uint yStride, uStride, vStride;
 } p;
 
+void storePixels(uint offset, vec4 pixels, uint count) {
+    uint packed = packUnorm4x8(pixels);
+#ifdef BYTE_EDGES
+    if (count < 4) {
+        for (uint i = 0; i < count; ++i)
+            bytes[offset*4 + i] = uint8_t(packed >> (8*i));
+        return;
+    }
+#endif
+    words[offset] = packed;
+}
+
 void main() {
     uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
-    if (x >= p.columns || y >= p.rows) return;
-    ivec2 pos = ivec2(4*x, y);
-    vec4 l;
-    for (int i = 0; i < 4; ++i)
+    uint start = 4*x;
+    if (start >= p.width || y >= p.rows) return;
+    ivec2 pos = ivec2(start, y);
+    vec4 l = vec4(0);
+    uint count = min(4u, p.width - start);
+    for (uint i = 0; i < count; ++i)
         l[i] = texelFetch(luma, pos + ivec2(i,0), 0).r;
-    words[p.yOffset + y*p.yStride + x] = packUnorm4x8(l);
+    storePixels(p.yOffset + y*p.yStride + x, l, count);
 
-    if (x >= p.columns/2 || y >= p.rows/2) return;
-    vec4 u, v;
-    for (int i = 0; i < 4; ++i) {
+    uint cw = (p.width+1)/2;
+    if (start >= cw || y >= (p.rows+1)/2) return;
+    count = min(4u, cw - start);
+    vec4 u = vec4(0), v = vec4(0);
+    for (uint i = 0; i < count; ++i) {
         vec2 uv = texelFetch(chroma, pos + ivec2(i,0), 0).rg;
         u[i] = uv.r;
         v[i] = uv.g;
     }
-    words[p.uOffset + y*p.uStride + x] = packUnorm4x8(u);
-    words[p.vOffset + y*p.vStride + x] = packUnorm4x8(v);
+    storePixels(p.uOffset + y*p.uStride + x, u, count);
+    storePixels(p.vOffset + y*p.vStride + x, v, count);
 }

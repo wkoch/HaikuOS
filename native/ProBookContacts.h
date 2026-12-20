@@ -25,10 +25,12 @@ class Contacts : public Touch {
     HIDReportItem *fCount = nullptr, *fTime = nullptr;
     uint32 fActive = 0;
     bool fBlocked = false, fMultiple = false;
+    bool fBlockedKnown = false;
+    uint32 fBlockedID = 0;
 
     struct Frame {
         uint32 remaining, index, time, down;
-        bool activeDown, activeUp, valid;
+        bool activeDown, activeUp, blockedUp, valid;
         Point point;
     } fFrame = {};
 
@@ -71,6 +73,8 @@ class Contacts : public Touch {
         if (!(slot.tip->Data() & 1)) {
             if (active)
                 fFrame.activeUp = true;
+            if (fBlockedKnown && slot.id && id == fBlockedID)
+                fFrame.blockedUp = true;
             return true;
         }
         ++fFrame.down;
@@ -178,8 +182,17 @@ private:
 
         const bool wasMultiple = fMultiple;
         fMultiple = fFrame.down > 1;
+        // Suppress the finger that survived a two-finger drag, but do
+        // not swallow the next tap if its DOWN shares the survivor's UP.
+        // Require an explicit release and a distinct, tracked contact.
+        if (fBlocked && fBlockedKnown && fCount && fFrame.blockedUp
+            && fFrame.down == 1 && fFrame.valid && fFrame.point.id != fBlockedID
+            && fSlots[fFrame.point.index % fSize].id)
+            fBlocked = false;
         if (!fFrame.down)
             fBlocked = false;
+        if (!fBlocked || fMultiple)
+            fBlockedKnown = false;
         if (pressed) {
             if (fFrame.activeDown)
                 return fFrame.point.id == fActive && Select();
@@ -193,6 +206,11 @@ private:
             pending = !wasMultiple && (fFrame.activeUp || replaced)
                 && fFrame.down == 1 && fFrame.valid && fSlots[0].id;
             fBlocked = fFrame.down && !pending;
+            if (fBlocked && fFrame.down == 1 && fFrame.valid
+                && fSlots[fFrame.point.index % fSize].id) {
+                fBlockedID = fFrame.point.id;
+                fBlockedKnown = true;
+            }
             return Update(false, false, 0, 0);
         }
         return !fBlocked && Select();

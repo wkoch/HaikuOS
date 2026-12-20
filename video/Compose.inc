@@ -14,7 +14,7 @@ VkImageView View(VkImage image, VkFormat fmt, VkImageAspectFlags aspect, VkImage
     return view;
 }
 
-void SetupComposition()
+void SetupCanvas()
 {
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
@@ -31,14 +31,37 @@ void SetupComposition()
     std::iter_swap(cleanup.actions.end()-2, cleanup.actions.end()-1);
     CHECK(BindImageMemory(device, canvas, mem, 0));
 
-    VkDescriptorImageInfo images[] = {
-        {nullptr, View(output, VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_PLANE_0_BIT,
-            VK_IMAGE_USAGE_SAMPLED_BIT), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {nullptr, View(output, VK_FORMAT_R8G8_UNORM, VK_IMAGE_ASPECT_PLANE_1_BIT,
-            VK_IMAGE_USAGE_SAMPLED_BIT), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {nullptr, View(canvas, ci.format, VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_USAGE_STORAGE_BIT), VK_IMAGE_LAYOUT_GENERAL}
-    };
+    canvasView = View(canvas, ci.format, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_USAGE_STORAGE_BIT);
+}
+
+// The native test keeps one output image. A decoder backed by an external
+// frame pool supplies the two plane views again after each completed fence.
+void BindVideo(VkImage image)
+{
+    VkDescriptorImageInfo images[2]{};
+    VkWriteDescriptorSet writes[2]{};
+    for (uint32_t i = 0; i < 2; ++i) {
+        auto view = View(image, i ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8_UNORM,
+            i ? VK_IMAGE_ASPECT_PLANE_1_BIT : VK_IMAGE_ASPECT_PLANE_0_BIT,
+            VK_IMAGE_USAGE_SAMPLED_BIT);
+        images[i] = {nullptr, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptors, i, 0,
+            1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &images[i], nullptr, nullptr};
+    }
+    UpdateDescriptorSets(device, 2, writes, 0, nullptr);
+}
+
+void SetupComposition()
+{
+    if (present) {
+        for (auto image : target.images)
+            target.views.push_back(View(image, VK_FORMAT_B8G8R8A8_UNORM,
+                VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_USAGE_STORAGE_BIT));
+    } else {
+        SetupCanvas();
+    }
+    VkDescriptorImageInfo images[3]{};
+    images[2] = {nullptr, canvasView, VK_IMAGE_LAYOUT_GENERAL};
     VkDescriptorBufferInfo rows{readback, 0, height*sizeof(uint32_t)};
     VkDescriptorSetLayoutBinding bindings[4]{};
     VkDescriptorPoolSize sizes[] = {
@@ -48,7 +71,7 @@ void SetupComposition()
     for (unsigned i = 0; i < 4; i++)
         bindings[i] = {i, sizes[i ? i-1 : 0].type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dci.bindingCount = 4;
+    dci.bindingCount = present ? 3 : 4;
     dci.pBindings = bindings;
     VkDescriptorSetLayout layout{};
     CHECK(CreateDescriptorSetLayout(device, &dci, nullptr, &layout));
@@ -66,9 +89,12 @@ void SetupComposition()
     for (unsigned i = 0; i < 4; i++)
         writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptors, i, 0,
             1, bindings[i].descriptorType, i < 3 ? &images[i] : nullptr, i == 3 ? &rows : nullptr, nullptr};
-    UpdateDescriptorSets(device, 4, writes, 0, nullptr);
+    if (!present)
+        UpdateDescriptorSets(device, 2, writes + 2, 0, nullptr);
+    if (output)
+        BindVideo(output);
 
-    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 2*sizeof(uint32_t)};
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 4*sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount = 1;
     pl.pSetLayouts = &layout;
@@ -77,8 +103,8 @@ void SetupComposition()
     CHECK(CreatePipelineLayout(device, &pl, nullptr, &pipelineLayout));
     cleanup.actions.emplace_back([this]{ DestroyPipelineLayout(device, pipelineLayout, nullptr); });
     VkShaderModuleCreateInfo sc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    sc.codeSize = sizeof(pb_compose);
-    sc.pCode = pb_compose;
+    sc.codeSize = present ? sizeof(pb_compose_present) : sizeof(pb_compose);
+    sc.pCode = present ? pb_compose_present : pb_compose;
     VkShaderModule shader{};
     CHECK(CreateShaderModule(device, &sc, nullptr, &shader));
     cleanup.actions.emplace_back([this,shader]{ DestroyShaderModule(device, shader, nullptr); });
@@ -90,16 +116,32 @@ void SetupComposition()
     cleanup.actions.emplace_back([this]{ DestroyPipeline(device, pipeline, nullptr); });
 }
 
-VkCommandBuffer Compose(uint32_t number)
+VkCommandBuffer Compose(uint32_t number,
+    VkImageLayout layout = VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR,
+    uint32_t srcWidth = width, uint32_t srcHeight = height)
 {
+    if (present) {
+        // The preceding frame has completed before updating this set.
+        canvas = target.images[target.current];
+        VkDescriptorImageInfo dst{nullptr, target.views[target.current], VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, descriptors,
+            2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &dst, nullptr, nullptr};
+        UpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
     const auto cmd = Begin(1);
-    Transition(cmd, output, VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
+    Transition(cmd, output, layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
     Transition(cmd, canvas, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 1);
     CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &descriptors, 0, nullptr);
-    uint32_t push[2] = {(number+1)*(width-192)/4, 0};
+    const auto size = target.extent;
+    uint32_t push[4] = {(number+1)*(size.width-192)/4, 0, srcWidth, srcHeight};
     CmdPushConstants(cmd, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);
-    CmdDispatch(cmd, (width+15)/16, (height+7)/8, 1);
+    CmdDispatch(cmd, (size.width+15)/16, (size.height+7)/8, 1);
+    if (present) {
+        Transition(cmd, canvas, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 1);
+        CHECK(EndCommandBuffer(cmd));
+        return cmd;
+    }
 
     Transition(cmd, canvas, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1);
     push[1] = 1;

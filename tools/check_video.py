@@ -115,7 +115,7 @@ if __name__ == '__main__':
                 status = subprocess.run([test,option],timeout=10).returncode
                 if status:
                     raise SystemExit(status)
-            for option in ('--decode','--compose'):
+            for option in ('--decode','--compose','--present'):
                 status = subprocess.run([test,option],timeout=30).returncode
                 if status:
                     raise SystemExit(status)

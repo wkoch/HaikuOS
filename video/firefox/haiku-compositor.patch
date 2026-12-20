@@ -1,0 +1,131 @@
+diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer.cpp
+--- a/widget/haiku/HaikuWindowBuffer.cpp
++++ b/widget/haiku/HaikuWindowBuffer.cpp
+@@ -99,78 +99,76 @@
+     HaikuView* aView,
+     DrawTarget* aDrawTarget,
+     const LayoutDeviceIntRegion& aInvalidRegion) {
+-  int32_t curWidth = 0;
+-  int32_t curHeight = 0;
+-  LayoutDeviceIntRect dirtyRect;
+-
++  LayoutDeviceIntRegion damage(aInvalidRegion);
+   {
+     MutexAutoLock lock(mRenderingLock);
+     if (!mBackBitmap) {
+       return;
+     }
+
+-    curWidth = int32_t(mBackBitmap->Bounds().Width()) + 1;
+-    curHeight = int32_t(mBackBitmap->Bounds().Height()) + 1;
+-
+-    if (!mFrontBitmap || mFrontBitmap->Bounds() != mBackBitmap->Bounds()) {
+-      delete mFrontBitmap;
+-      mFrontBitmap = new BBitmap(mBackBitmap->Bounds(), 0, B_RGBA32);
+-      if (mFrontBitmap && mFrontBitmap->IsValid()) {
+-        memcpy(mFrontBitmap->Bits(), mBackBitmap->Bits(), mBackBitmap->BitsLength());
++    const BRect bounds = mBackBitmap->Bounds();
++    const LayoutDeviceIntRect client(0, 0, int32_t(bounds.Width()) + 1,
++                                     int32_t(bounds.Height()) + 1);
++    if (!mFrontBitmap || mFrontBitmap->Bounds() != bounds) {
++      BBitmap* next = new BBitmap(bounds, 0, B_RGBA32);
++      if (!next || !next->IsValid() || !next->Bits()) {
++        delete next;
++        return;
+       }
+-      dirtyRect = LayoutDeviceIntRect(0, 0, curWidth, curHeight);
++      delete mFrontBitmap;
++      mFrontBitmap = next;
++      damage = LayoutDeviceIntRegion(client);
+     } else {
+-      dirtyRect = aInvalidRegion.GetBounds();
+-      BRect bounds = mBackBitmap->Bounds();
+-      int32_t bmpWidth = int32_t(bounds.Width()) + 1;
+-      int32_t bmpHeight = int32_t(bounds.Height()) + 1;
+-
+-      int32_t startY = std::max(0, dirtyRect.y);
+-      int32_t endY = std::min(bmpHeight, dirtyRect.YMost());
+-      int32_t startX = std::max(0, dirtyRect.x);
+-      int32_t copyWidth = std::min(bmpWidth - startX, dirtyRect.width);
+-
+-      if (copyWidth > 0 && startY < endY) {
+-        uint8_t* dst = static_cast<uint8_t*>(mFrontBitmap->Bits());
+-        uint8_t* src = static_cast<uint8_t*>(mBackBitmap->Bits());
+-        int32_t stride = mBackBitmap->BytesPerRow();
++      damage.AndWith(client);
++    }
++    if (damage.IsEmpty()) {
++      return;
++    }
+
+-        for (int32_t y = startY; y < endY; ++y) {
+-          memcpy(dst + y * stride + startX * 4,
+-                 src + y * stride + startX * 4,
+-                 copyWidth * 4);
+-        }
++    // Preserve SWGL's persistent back buffer. Only publish changed pixels,
++    // even if separate changes span the entire window.
++    auto* dst = static_cast<uint8_t*>(mFrontBitmap->Bits());
++    const auto* src = static_cast<const uint8_t*>(mBackBitmap->Bits());
++    const size_t srcStride = mBackBitmap->BytesPerRow();
++    const size_t dstStride = mFrontBitmap->BytesPerRow();
++    for (auto it = damage.RectIter(); !it.Done(); it.Next()) {
++      const auto& r = it.Get();
++      const size_t bytes = size_t(r.width) * 4;
++      if (bytes == srcStride && bytes == dstStride) {
++        memcpy(dst + r.y * dstStride, src + r.y * srcStride, bytes * r.height);
++        continue;
++      }
++      const size_t offset = size_t(r.x) * 4;
++      for (int32_t y = r.y; y < r.YMost(); ++y) {
++        memcpy(dst + y * dstStride + offset, src + y * srcStride + offset, bytes);
+       }
+     }
+   }
+
+-  if (dirtyRect.IsEmpty()) {
+-    return;
+-  }
+-
+-  if (aWindow && aView) {
+-    if (aWindow->LockWithTimeout(15000) == B_OK) {
+-      BRect r(dirtyRect.x, dirtyRect.y,
+-              dirtyRect.XMost() - 1, dirtyRect.YMost() - 1);
+-      {
+-        MutexAutoLock lock(mRenderingLock);
+-        if (mFrontBitmap && mFrontBitmap->IsValid()) {
+-          BRect bmpBounds = mFrontBitmap->Bounds();
+-          BRect srcRect = r & bmpBounds;
+-          if (srcRect.IsValid()) {
+-            aView->DrawBitmap(mFrontBitmap, srcRect, srcRect);
+-            aView->Sync();
++  // Never acquire the window lock while holding the rendering lock.
++  if (aWindow && aView && aWindow->LockWithTimeout(15000) == B_OK) {
++    {
++      MutexAutoLock lock(mRenderingLock);
++      if (mFrontBitmap && mFrontBitmap->IsValid()) {
++        const BRect bounds = mFrontBitmap->Bounds();
++        for (auto it = damage.RectIter(); !it.Done(); it.Next()) {
++          const auto& r = it.Get();
++          BRect area = BRect(r.x, r.y, r.XMost() - 1, r.YMost() - 1) & bounds;
++          if (area.IsValid()) {
++            aView->DrawBitmapAsync(mFrontBitmap, area, area);
+           }
+         }
++        // Wait once before the next frame can modify the front bitmap.
++        aView->Sync();
+       }
+-      aWindow->Unlock();
+-      return;
+     }
++    aWindow->Unlock();
++    return;
+   }
+
+   if (aGeckoWindow) {
+-    aGeckoWindow->Invalidate(dirtyRect);
++    aGeckoWindow->Invalidate(damage.GetBounds());
+   }
+ }
+
+ void HaikuWindowBuffer::DrawToView(BView* aView, BRect aRect) {

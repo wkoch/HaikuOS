@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Private libavutil. Transfer NV12 into a single, padded Gecko YUV420P image.
 #include "split.h"
+#include "split_byte_edges.h"
 
 typedef struct PBSplit {
-    uint32_t columns, rows, y, u, v, y_stride, u_stride, v_stride;
+    uint32_t width, rows, y, u, v, y_stride, u_stride, v_stride;
 } PBSplit;
 
 static int pb_pipeline(VulkanDevicePriv *p, VulkanFramesPriv *fp)
@@ -45,7 +46,8 @@ static int pb_pipeline(VulkanDevicePriv *p, VulkanFramesPriv *fp)
 
     if (vk->CreateShaderModule(dev, &(VkShaderModuleCreateInfo){
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(pb_split), .pCode = pb_split,
+        .codeSize = p->feats.vulkan_1_2.storageBuffer8BitAccess ? sizeof(pb_split_byte_edges) : sizeof(pb_split),
+        .pCode = p->feats.vulkan_1_2.storageBuffer8BitAccess ? pb_split_byte_edges : pb_split,
     }, alloc, &module) != VK_SUCCESS)
         return AVERROR(ENOSYS);
     ret = vk->CreateComputePipelines(dev, VK_NULL_HANDLE, 1, &(VkComputePipelineCreateInfo){
@@ -81,13 +83,14 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         !(fp->p.usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
         !(fp->p.img_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) ||
         w <= 0 || h <= 0 || w > hwfc->width || h > hwfc->height ||
-        (w & 7) || (h & 1) || dst->width != w || dst->height != h ||
+        ((w & 7) && !p->feats.vulkan_1_2.storageBuffer8BitAccess) ||
+        dst->width != w || dst->height != h ||
         dst->hw_frames_ctx || !dst->buf[0] || dst->buf[1])
         return AVERROR(ENOSYS);
 
     // Validate the entire device address range before importing the allocation.
     for (int i = 0; i < 3; i++) {
-        const int stride = dst->linesize[i], width = i ? w/2 : w, rows = i ? h/2 : h;
+        const int stride = dst->linesize[i], width = i ? (w+1)/2 : w, rows = i ? (h+1)/2 : h;
         offset[i] = (uintptr_t)dst->data[i] - (uintptr_t)dst->buf[0]->data;
         if (!dst->data[i] || ((uintptr_t)dst->data[i] & 3) ||
             stride < width || (stride & 3) || offset[i] < end ||
@@ -104,12 +107,24 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     // Shared mappings can be valid for Gecko but ineligible for Vulkan
     // import. Keep the shader and use a pooled host-visible buffer then.
     const char *stage = getenv("PROBOOK_VIDEO_STAGE");
-    int direct = (ctx->extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY) &&
-        !p->avoid_host_import && !(stage && !strcmp(stage, "1")) &&
-        ff_vk_host_map_buffer(ctx, &host, dst->data[0], dst->buf[0], usage) >= 0;
-    // Serialize only lazy creation, never execution or the GPU wait.
+    const char *trace = getenv("PROBOOK_VIDEO_TRACE");
+    int attempt = (ctx->extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY) &&
+        !p->avoid_host_import && !(stage && !strcmp(stage, "1"));
+    int direct = 0;
     pthread_mutex_lock(&init_lock);
     int ready = pb_pipeline(p, fp) >= 0;
+    // Gecko tends to keep the same mapping type for a stream. Avoid a
+    // failing host import per frame. Retry periodically and on pool changes.
+    if (ready && attempt && fp->pb_retry) {
+        --fp->pb_retry;
+    } else if (ready && attempt) {
+        pthread_mutex_unlock(&init_lock);
+        direct = ff_vk_host_map_buffer(ctx, &host, dst->data[0], dst->buf[0], usage) >= 0;
+        if (!direct && trace && !strcmp(trace, "1"))
+            fprintf(stderr, "probook_import rejected\n");
+        pthread_mutex_lock(&init_lock);
+        fp->pb_retry = direct ? 0 : 59;
+    }
     if (ready && !direct)
         ready = ff_vk_get_pooled_buffer(ctx, &fp->pb_stage, &host, usage, NULL,
             end - offset[0], VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | ctx->host_cached_flag) >= 0;
@@ -121,7 +136,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     size_t base = out->virtual_offset;
     if (base + end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
         goto done;
-    PBSplit args = { w/4, h, base/4, (base + offset[1] - offset[0])/4,
+    PBSplit args = { w, h, base/4, (base + offset[1] - offset[0])/4,
         (base + offset[2] - offset[0])/4, dst->linesize[0]/4,
         dst->linesize[1]/4, dst->linesize[2]/4 };
 
@@ -174,7 +189,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     vk->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_layout, 0, 3, writes);
     vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_pipeline);
     vk->CmdPushConstants(cmd, fp->pb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(args), &args);
-    vk->CmdDispatch(cmd, (args.columns+15)/16, (args.rows+7)/8, 1);
+    vk->CmdDispatch(cmd, (args.width+63)/64, (args.rows+7)/8, 1);
     VkMemoryBarrier2 barrier = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
@@ -195,12 +210,15 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         err = ff_vk_flush_buffer(ctx, out, 0, VK_WHOLE_SIZE, 0);
         if (err < 0)
             goto done;
-        for (int i = 0; i < 3; i++)
-            av_image_copy_plane(dst->data[i], dst->linesize[i],
-                out->mapped_mem + (offset[i] - offset[0]), dst->linesize[i],
-                i ? w/2 : w, i ? h/2 : h);
+        for (int i = 0; i < 3; i++) {
+            const int stride = dst->linesize[i], width = i ? (w+1)/2 : w, rows = i ? (h+1)/2 : h;
+            const uint8_t *plane = out->mapped_mem + (offset[i] - offset[0]);
+            if (width == stride)
+                memcpy(dst->data[i], plane, (size_t)width * rows);
+            else
+                av_image_copy_plane(dst->data[i], stride, plane, stride, width, rows);
+        }
     }
-    const char *trace = getenv("PROBOOK_VIDEO_TRACE");
     if (err >= 0 && trace && !strcmp(trace, "1"))
         fprintf(stderr, "probook_transfer %s\n", direct ? "direct" : "staged");
 done:

@@ -6,6 +6,65 @@
 <script>
 const video = document.querySelector("video");
 const clips = ["h264.mp4", "hevc.mp4", "vp9.webm", "vp8.webm", "av1.webm"];
+// Exercise the browser's video texture path. A standalone WebGL clear
+// cannot reveal a broken upload or missing blending.
+function composeVideo(source) {
+    const target = document.createElement("canvas");
+    target.width = 160;
+    target.height = 90;
+    const gl = target.getContext("webgl", {antialias:false});
+    if (!gl) return false;
+    const program = gl.createProgram();
+    function add(type, src) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, src);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error("shader");
+        gl.attachShader(program, shader);
+    }
+    add(gl.VERTEX_SHADER, `attribute vec2 position;
+        void main() { gl_Position = vec4(position,0.,1.); }`);
+    add(gl.FRAGMENT_SHADER, `precision mediump float;
+        uniform sampler2D frame;
+        uniform float alpha;
+        void main() {
+            vec2 pos = gl_FragCoord.xy / vec2(160.,90.);
+            vec3 rgb = texture2D(frame, pos).rgb;
+            gl_FragColor = vec4(mix(rgb, vec3(0.,1.,0.), alpha),1.);
+        }`);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) return false;
+    gl.useProgram(program);
+    const loc = gl.getAttribLocation(program,"position");
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+    function draw(alpha) {
+        const pixels = new Uint8Array(160*90*4);
+        gl.uniform1f(gl.getUniformLocation(program,"alpha"),alpha);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+        gl.readPixels(0,0,160,90,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        return pixels;
+    }
+    const base = draw(0), mixed = draw(0.5);
+    if (gl.getError() !== gl.NO_ERROR ||
+        !base.some((v,i) => i%4===0 && v>160) ||
+        !base.some((v,i) => i%4===0 && v<60)) return false;
+    for (let i=0; i<base.length; i+=4) {
+        for (let c=0; c<3; ++c) {
+            const expected = (base[i+c] + (c===1 ? 255 : 0))/2;
+            if (Math.abs(mixed[i+c]-expected)>2) return false;
+        }
+    }
+    return true;
+}
+
 function next() {
     video.src = clips.shift();
     video.play();
@@ -19,6 +78,7 @@ video.onended = () => {
     const rgba = ctx.getImageData(0, 0, 160, 90).data;
     if (!rgba.some((v, i) => i % 4 === 0 && v > 160) ||
         !rgba.some((v, i) => i % 4 === 0 && v < 60)) return;
+    if (!composeVideo(video)) return;
     if (clips.length) return next();
     const gl = document.getElementById("probe").getContext("webgl", {preserveDrawingBuffer:true});
     if (!gl || !WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0]))) return;

@@ -252,6 +252,7 @@ def run(check_only=False):
             prepare(lock, Path(tmp)/'kit')
             test = vulkan_video.compile_native(Path(tmp),probook.CACHE/'radeon',fetch)
             firefox_codec.prepare(Path(tmp),probook.CACHE/"radeon",fetch)
+            firefox_codec.build_surface(Path(tmp), syntax_only=True)
             if subprocess.run([test,'--decode','external.h264'],timeout=5).returncode != 2:
                 raise ValueError('O teste Vulkan deve recusar entradas externas')
         return
@@ -301,10 +302,14 @@ def run(check_only=False):
         guest(sdk,output,builder,empty,[driver,*deps],sysroot=True)
         print('Compilando RADV para Haiku...',flush=True)
         radv.build(work/'cross',cache,fetch,sdk/'sysroot.tar',output)
+        # Use the same private WSI declarations as the exact RADV build.
+        shutil.copyfile(work/'cross/mesa/include/vulkan/vulkan_haiku.h',
+                        work/'video/vulkan/vulkan_haiku.h')
         inputs.append(work/'radv')
         print('Compilando FFmpeg privado do Firefox...',flush=True)
         inputs.append(firefox_codec.build(work/'ffmpeg-build',cache,fetch,
                                          output/'ffmpeg-build.log',work/'cross/root'))
+        firefox_codec.stage_surface(work/'ffmpeg-build', work/'video')
         print('Compilando FFVPX para o Firefox do Haiku...',flush=True)
         root = work/'cross/root'
         inputs.append(ffvpx.build(work/'mozilla',cache,fetch,output/'ffvpx-build.log',

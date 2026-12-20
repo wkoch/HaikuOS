@@ -1,17 +1,18 @@
 --- a/libavutil/hwcontext_vulkan.c
 +++ b/libavutil/hwcontext_vulkan.c
-@@ -188,6 +188,10 @@
+@@ -188,6 +188,11 @@
 
      /* Temporary buffer pools */
      AVBufferPool *tmp;
 +    AVBufferPool *pb_stage;
++    unsigned pb_retry;
 +    VkDescriptorSetLayout pb_set;
 +    VkPipelineLayout pb_layout;
 +    VkPipeline pb_pipeline;
 
      /* Modifier info list to free at uninit */
      VkImageDrmFormatModifierListCreateInfoEXT *modifier_info;
-@@ -2940,6 +2944,13 @@
+@@ -2940,6 +2945,13 @@
      ff_vk_exec_pool_free(&p->vkctx, &fp->download_exec);
 
      av_buffer_pool_uninit(&fp->tmp);
@@ -25,7 +26,7 @@
  }
 
  static int vulkan_frames_init(AVHWFramesContext *hwfc)
-@@ -4954,10 +4965,15 @@
+@@ -4954,10 +4966,15 @@
  }
  #endif
 

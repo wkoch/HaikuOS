@@ -69,4 +69,30 @@ O segundo comando compara os planos e os tempos dos quadros decodificados com a 
 
 A opção `--measure-transfer` mede o tempo de CPU do processo de teste com os mesmos 300 quadros VP9. Alterna a ordem de execução, descarta o primeiro par e calcula a mediana de cinco pares por tipo de alocação. Reutiliza uma imagem privada ou uma região Linux `MAP_SHARED`. A medição inclui abertura, decodificação e entrega, sem calcular os hashes de pixels e sem desenhar a página. O resultado depende da memória que o driver consegue importar. Consulte os [limites da integração](../docs/graficos.md#composição-e-transferência-na-versão-0210).
 
-A rotina `python3 tools/check_video.py --reference` verifica as referências por software no CI, inclusive em máquinas sem Vulkan. A sequência adaptativa do teste Linux percorre 360p, 720p, 360p, 480p e 360p em 150 quadros. O [patch Vulkan](firefox/vulkan.patch) também modifica o tratamento de referências VP9 no libavcodec. Em uma máquina com as camadas Khronos instaladas, use `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 python3 tools/firefox_codec.py` para verificar as operações Vulkan sem incluir o navegador nas medições.
+A rotina `python3 tools/check_video.py --reference` verifica as referências por software no CI, inclusive em máquinas sem Vulkan. A sequência adaptativa do teste Linux percorre 360p, 720p, 360p, 480p, 240p e 360p em 180 quadros. O [patch Vulkan](firefox/vulkan.patch) também modifica o tratamento de referências VP9 no libavcodec. Em uma máquina com as camadas Khronos instaladas, use `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 python3 tools/firefox_codec.py` para verificar as operações Vulkan sem incluir o navegador nas medições.
+
+## Superfícies do FFmpeg
+
+A opção `--surfaces` exercita o [apresentador independente](firefox/Surface.cpp) no Linux junto com as verificações da biblioteca e do navegador. O teste exige uma Radeon compatível, Vulkan Video, superfícies sem janela e suporte a imagens de armazenamento BGRA. A execução do Firefox usa uma cópia temporária.
+
+```sh
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --surfaces
+python3 tools/check_compositor.py
+```
+
+A primeira rotina compara a ordem, os tempos e as dimensões de cada superfície com a referência por software. Rejeita um retorno pela transferência YUV do navegador. A verificação dos pixels decodificados ocorre separadamente nos ensaios de transferência. O modo `--compose` continua verificando a composição RGBA em quatro quadros conhecidos. O modo `--present` usa o mesmo algoritmo e escreve diretamente na imagem adquirida. Ele confirma a entrega à fila e dispensa o retorno de pixels para calcular hashes.
+
+A segunda rotina baixa o patchset do Firefox 161 fixado por revisão e SHA-256, aplica [haiku-compositor.patch](firefox/haiku-compositor.patch) ao arquivo original e compila o método alterado com [objetos de teste](../tests/firefox_compositor.cpp). Ela mede os bytes copiados e testa recorte, passos diferentes, regiões vazias, redimensionamento e falha ao obter o bloqueio da janela. Para uma compilação completa, aplique `git apply /caminho/para/haiku-compositor.patch` na raiz do código do Firefox já preparado pelo HaikuPorts, antes de compilar o Gecko.
+
+### Diagnósticos opcionais na imagem de laboratório
+
+Os comandos abaixo usam somente os vídeos da imagem. Eles não são executados automaticamente no HP. O primeiro exibe quatro quadros H.264 com uma pausa de demonstração. Os demais usam sequências de 60 quadros a 640 × 360. O programa não sincroniza a reprodução com áudio nem mede a taxa de atualização.
+
+```sh
+probook-video --present
+/system/apps/Firefox/probook-surface vp9
+/system/apps/Firefox/probook-surface h264
+/system/apps/Firefox/probook-surface hevc
+```
+
+O código de saída 77 indica recurso indisponível. A indicação `readback=0` refere-se ao aplicativo. O caminho interno da apresentação no Mesa e a janela de uma página do Firefox precisam de medidas próprias.

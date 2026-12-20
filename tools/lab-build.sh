@@ -21,7 +21,9 @@ exec >lab.log 2>&1
 uname -svm
 uname -v | grep -q hrev60317
 bash kit/build.sh --lab-input
-g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Ivideo video/Decode.cpp -o probook-video
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Ivideo video/Decode.cpp -o probook-video -lgame -lbe
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Ivideo \
+    video/firefox/Surface.cpp codec/libavcodec.so.63 codec/libavutil.so.61 -lgame -lbe -o probook-surface
 trap 'echo "Erro na linha $LINENO"' ERR
 volume=/dev/disk/scsi/0/2/0/0
 target=$(df -P | awk -v dev="$volume" '$1 == dev {print $NF}')
@@ -71,6 +73,10 @@ cp "$work/data/licenses/libdrm" "$firmware/data/licenses/"
 # The Haiku runtime loader searches %A/lib first. Only the lab Firefox
 # sees these libraries. Preserve the operating system's libavcodec.so.60.
 mkdir -p "$firmware/bin" "$firmware/apps/Firefox/lib"
+mkdir -p "$firmware/data/probook"
+cp -R video/samples "$firmware/data/probook/video"
+cp probook-surface "$firmware/apps/Firefox/"
+chmod +x "$firmware/apps/Firefox/probook-surface"
 cp codec/libavcodec.so.63 codec/libavutil.so.61 "$firmware/apps/Firefox/lib/"
 chmod +x "$firmware/apps/Firefox/lib/"*.so.*
 cp ffvpx/{dav1d-license,ffvpx-license} "$firmware/data/licenses/"
@@ -80,7 +86,7 @@ cp probook-video "$firmware/bin/"
 chmod +x "$firmware/bin/"probook-{sdma,video}
 cat > "$firmware/.PackageInfo" <<'INFO'
 name probook_radeon
-version 0.21.0-1
+version 0.22.0-1
 architecture x86_64
 summary "Testes de vídeo H.264, SDMA e firmwares AMD para o ProBook"
 description "Firmware AMD de 20261019 e FFmpeg 9.0.1 modificado para Vulkan Video no Firefox."
@@ -100,7 +106,7 @@ licenses {
  "dav1d-license"
 }
 provides {
- probook_radeon = 0.21.0
+ probook_radeon = 0.22.0
 }
 requires {
  haiku
@@ -109,7 +115,7 @@ requires {
  vulkan_loader
 }
 INFO
-(cd "$firmware" && package create -q "$packages/probook_radeon-0.21.0-1-x86_64.hpkg")
+(cd "$firmware" && package create -q "$packages/probook_radeon-0.22.0-1-x86_64.hpkg")
 # Repack only the Vulkan driver. Use staging space on the disposable target.
 mesa=$(mktemp -d "$target/.mesa-XXXXXX")
 (cd "$mesa" && package extract /probook/mesa_radeon-26.2.6-1-x86_64.hpkg)

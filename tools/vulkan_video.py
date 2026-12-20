@@ -17,13 +17,16 @@ COMPOSE = [0x9e1e22c5, 0x5b890871, 0x0b8c4859, 0x114070b2]
 CRC = [0x98ade048, 0x6008a8b1, 0x353eb58f, 0x40b75ec7]
 
 
-def shader(folder, name):
+def shader(folder, name, variant=None):
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp)/'kernel.spv'
-        subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',
+        flags = ['-D'+variant.upper()] if variant else []
+        subprocess.run(['glslangValidator',*flags,'-V','--target-env','vulkan1.2',
                         ROOT/'video'/(name+'.comp'),'-o',binary],check=True)
         subprocess.run(['spirv-val','--target-env','vulkan1.2',binary],check=True)
         words = [f'0x{word:08x}' for word, in struct.iter_unpack('<I',binary.read_bytes())]
+        if variant:
+            name += '_'+variant
         with (folder/(name+'.h')).open('w') as out:
             print('static const uint32_t pb_'+name+'[] = {', file=out)
             for i in range(0,len(words),8):
@@ -53,6 +56,8 @@ def stage(folder, cache, fetch):
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(tar.extractfile(member).read())
     shader(folder,'compose')
+    shader(folder,'compose','present')
+    shutil.copyfile(ROOT/'video/Present.inc', folder/'Present.inc')
     shutil.copyfile(ROOT/'video/Compose.inc', folder/'Compose.inc')
     shutil.copyfile(ROOT/'video/Decode.cpp', folder/'Decode.cpp')
     with (folder/'Scroll.h').open('w') as header:

@@ -1,7 +1,14 @@
-// Headless Vulkan Video test for Renoir and the Linux validation card.
-// Fixed progressive H.264 stream. No network, external bitstreams or WSI.
+// Vulkan Video test for Renoir and the Linux validation card.
+// Fixed progressive H.264 stream. No network or external bitstreams. WSI is opt-in.
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
+#ifdef __HAIKU__
+#include <Application.h>
+#include <Autolock.h>
+#include <DirectWindow.h>
+#include <View.h>
+#include <vulkan/vulkan_haiku.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -16,6 +23,7 @@ constexpr VkFormat format = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
 struct Frame { const uint8_t* data; size_t size; uint32_t crc, composed; };
 #include "Scroll.h"
 #include "compose.h"
+#include "compose_present.h"
 
 #define ENTRY_POINTS(X) \
     X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceMemoryProperties) \
@@ -56,7 +64,11 @@ struct Resources {
     }
 };
 
+#include "Present.inc"
+
 struct Decoder {
+    Presentation target;
+    bool present = false;
     Resources cleanup;
     VkPhysicalDevice gpu{};
     uint32_t deviceID = 0;
@@ -77,11 +89,12 @@ struct Decoder {
     VkDeviceSize alignment{};
     bool pending = false, compose = false;
     VkImage canvas{};
+    VkImageView canvasView{};
     VkDescriptorSet descriptors{};
     VkPipelineLayout pipelineLayout{};
     VkPipeline pipeline{};
 
-    ~Decoder() { if (pending) DeviceWaitIdle(device); }
+    ~Decoder() { if (pending || (present && device)) DeviceWaitIdle(device); }
 
     VkPhysicalDevice SelectDevice(VkInstance instance)
     {
@@ -112,14 +125,16 @@ struct Decoder {
     {
         uint32_t n = 0;
         gpu = SelectDevice(instance);
-        printf("%s_device %04x\n", compose ? "compose" : "video", deviceID);
+        printf("%s_device %04x\n", present ? "present" : compose ? "compose" : "video", deviceID);
         GetPhysicalDeviceMemoryProperties(gpu, &memory);
         const char* extensions[] = {"VK_KHR_video_queue", "VK_KHR_video_decode_queue",
-            "VK_KHR_video_decode_h264"};
+            "VK_KHR_video_decode_h264", "VK_KHR_swapchain"};
         CHECK(EnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr));
         std::vector<VkExtensionProperties> props(n);
         CHECK(EnumerateDeviceExtensionProperties(gpu, nullptr, &n, props.data()));
-        for (auto name : extensions) {
+        const uint32_t extensionCount = present ? 4 : 3;
+        for (uint32_t ext = 0; ext < extensionCount; ++ext) {
+            const char* name = extensions[ext];
             bool found = false;
             for (const auto& p : props) found |= !strcmp(name, p.extensionName);
             REQUIRE(found);
@@ -149,7 +164,15 @@ struct Decoder {
         VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &sync};
         ci.queueCreateInfoCount = 2;
         ci.pQueueCreateInfos = infos;
-        ci.enabledExtensionCount = 3;
+        VkPhysicalDeviceFeatures features{};
+        if (present) {
+            VkPhysicalDeviceFeatures available{};
+            GetPhysicalDeviceFeatures(gpu, &available);
+            REQUIRE(available.shaderStorageImageWriteWithoutFormat);
+            features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            ci.pEnabledFeatures = &features;
+        }
+        ci.enabledExtensionCount = extensionCount;
         ci.ppEnabledExtensionNames = extensions;
         CHECK(CreateDevice(gpu, &ci, nullptr, &device));
         cleanup.actions.emplace_back([this]{ DestroyDevice(device, nullptr); });
@@ -443,7 +466,10 @@ struct Decoder {
         Image(dpb, true);
         Image(output, false);
         input = Buffer(source, true);
-        pixels = Buffer(readback, false);
+        if (present)
+            target.Setup(gpu, device, families[1], cleanup);
+        else
+            pixels = Buffer(readback, false);
         if (compose) SetupComposition();
         VkSemaphore ready{};
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -462,6 +488,7 @@ struct Decoder {
             memset(input, 0, length);
             memcpy(input, frame.data, frame.size);
             auto decode = Decode(number, length);
+            if (present) target.Acquire(device);
             auto copy = compose ? Compose(number) : Copy();
             VkFence done{};
             VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -474,15 +501,26 @@ struct Decoder {
             submit.pSignalSemaphores = &ready;
             CHECK(QueueSubmit(queues[0], 1, &submit, VK_NULL_HANDLE));
             pending = true;
-            VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            VkPipelineStageFlags stages[] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+            VkSemaphore waits[] = {ready, target.acquired};
             submit.pCommandBuffers = &copy;
-            submit.signalSemaphoreCount = 0;
-            submit.waitSemaphoreCount = 1;
-            submit.pWaitSemaphores = &ready;
-            submit.pWaitDstStageMask = &stage;
+            submit.signalSemaphoreCount = present ? 1 : 0;
+            submit.pSignalSemaphores = present ? &target.rendered[target.current] : nullptr;
+            submit.waitSemaphoreCount = present ? 2 : 1;
+            submit.pWaitSemaphores = waits;
+            submit.pWaitDstStageMask = stages;
             CHECK(QueueSubmit(queues[1], 1, &submit, done));
+            if (present) target.Present(queues[1]);
             CHECK(WaitForFences(device, 1, &done, VK_TRUE, 3000000000ULL));
             pending = false;
+            if (present) {
+#ifdef __HAIKU__
+                // Leave each of the four diagnostic stills visible.
+                snooze(350000);
+#endif
+                ++number;
+                continue;
+            }
             uint32_t crc = ~0u;
             const size_t lengthRead = compose ? height*sizeof(uint32_t) : bytes;
             const uint32_t expected = compose ? frame.composed : frame.crc;
@@ -530,7 +568,11 @@ struct Decoder {
     }
 };
 
-void Run(bool libraryOnly, bool capsOnly, bool compose)
+} // namespace
+
+#ifndef PROBOOK_EXTERNAL_VIDEO
+namespace {
+void Run(bool libraryOnly, bool capsOnly, bool compose, bool present)
 {
     Resources loader;
     void* handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -556,6 +598,11 @@ void Run(bool libraryOnly, bool capsOnly, bool compose)
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
+    const char* surfaceExtensions[] = {"VK_KHR_surface", "VK_EXT_headless_surface"};
+    if (present) {
+        ci.enabledExtensionCount = 2;
+        ci.ppEnabledExtensionNames = surfaceExtensions;
+    }
     VkInstance instance{};
     REQUIRE(create(&ci, nullptr, &instance) == VK_SUCCESS);
     auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(get(instance, "vkDestroyInstance"));
@@ -573,6 +620,11 @@ void Run(bool libraryOnly, bool capsOnly, bool compose)
         return;
     }
     ENTRY_POINTS(LOAD)
+    if (present) {
+        SURFACE_FUNCTIONS(LOAD)
+        decoder.present = true;
+        decoder.target.Create(instance, decoder.cleanup);
+    }
 #undef LOAD
     decoder.compose = compose;
     decoder.Open(instance);
@@ -582,14 +634,42 @@ void Run(bool libraryOnly, bool capsOnly, bool compose)
 
 int main(int argc, char** argv)
 {
+#ifdef __HAIKU__
+    if (argc == 2 && !strcmp(argv[1], "--window-check")) {
+        BApplication app("application/x-vnd.probook-video");
+        if (app.InitCheck() != B_OK) return 1;
+        auto window = new VideoWindow;
+        window->Show();
+        if (!window->Lock()) return 1;
+        auto view = window->view;
+        view->SetHighColor(20, 210, 180);
+        view->FillRect(view->Bounds());
+        view->Sync();
+        bool ok = view->Window() == window && view->Bounds().IntegerWidth() == 959
+            && view->Bounds().IntegerHeight() == 539;
+        window->Quit();
+        if (ok) puts("present_window 960x540 ok");
+        return ok ? 0 : 1;
+    }
+#endif
     bool library = argc == 2 && !strcmp(argv[1], "--library");
     bool caps = argc == 2 && !strcmp(argv[1], "--caps");
-    bool compose = argc == 2 && !strcmp(argv[1], "--compose");
+    bool present = argc == 2 && !strcmp(argv[1], "--present");
+    bool compose = present || (argc == 2 && !strcmp(argv[1], "--compose"));
     if (!library && !caps && !compose && !(argc == 2 && !strcmp(argv[1], "--decode"))) return 2;
     try {
-        Run(library, caps, compose);
+#ifdef __HAIKU__
+        if (present) {
+            BApplication application("application/x-vnd.probook-video");
+            REQUIRE(application.InitCheck() == B_OK);
+            Run(false, false, true, true);
+        } else
+#endif
+            Run(library, caps, compose, present);
         if (library)
             puts("video_library ok");
+        else if (present)
+            puts("present_result h264 frames=4 fifo=ok readback=0");
         else if (compose)
             puts("compose_result h264 1920x1080 frames=4 rgba=ok readback=4320");
         else if (!caps)
@@ -598,6 +678,8 @@ int main(int argc, char** argv)
     } catch (int code) {
         if (library)
             puts("video_library unavailable");
+        else if (present)
+            puts(code == 77 ? "present_result unavailable" : "present_result failed");
         else if (compose)
             puts(code == 77 ? "compose_result unavailable" : "compose_result failed");
         else if (caps)
@@ -607,3 +689,4 @@ int main(int argc, char** argv)
         return code;
     }
 }
+#endif

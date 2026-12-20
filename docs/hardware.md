@@ -181,3 +181,9 @@ O [simulador HID](../tests/hid_sim.cpp) exercita 512 ciclos de sobrecarga com pa
 Nas leituras diretas do AMDI0010, a espera começa em 2 ms. Se uma notificação expirar com bytes disponíveis, o próximo limite cai para 250 µs. Na segunda ocorrência consecutiva, cai para 100 µs. Uma interrupção normal ou uma espera sem novos dados restaura 2 ms. O controlador continua dormindo entre as consultas e o prazo total da leitura permanece o mesmo.
 
 No [simulador](../tests/pch_sim.cpp), uma sequência de 64 bytes com todas as interrupções perdidas levou 8,45 ms de espera simulada, contra 17,75 ms na versão anterior. Com 16 bytes foram 3,65 ms. Uma parada depois de três perdas respeitou o orçamento de 56 ms para 64 bytes. O teste não reproduz o agendamento do HP nem identifica a causa das pausas de um segundo observadas no touchpad.
+
+## Troca de contato em 0.22.0
+
+Quando o primeiro dedo de um arrasto sai da tela, o driver continua ignorando o segundo dedo já apoiado. Antes, se a retirada desse segundo dedo e a chegada de um terceiro viessem no mesmo quadro HID, o terceiro toque também era ignorado até a tela ficar vazia. O [driver](../native/ProBookContacts.h) agora guarda o identificador do segundo dedo. Aceita o novo toque ao receber a retirada explícita do anterior e uma única nova posição válida com outro identificador.
+
+O [ensaio](../tests/hid_sim.cpp) cobre as duas ordens de chegada nos descritores paralelos e híbridos, mantém o bloqueio do dedo apoiado e confere que o novo contato gera um clique. O ajuste se aplica à tela. As pausas do touchpad e a resposta dos botões mecânicos no equipamento continuam em investigação.

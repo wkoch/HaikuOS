@@ -41,6 +41,19 @@ grep -qx 'video_decode unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'compose_result unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'compose_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
+probook-video --window-check | grep -x 'present_window 960x540 ok'
+rc=0
+probook-video --present >present.log 2>&1 || rc=$?
+test "$rc" = 77
+grep -x 'present_result unavailable' present.log
+for codec in h264 hevc vp9; do
+    test -s /system/data/probook/video/"$codec"/packets
+    test -s /system/data/probook/video/"$codec"/sizes
+    rc=0
+    /system/apps/Firefox/probook-surface "$codec" >surface.log 2>&1 || rc=$?
+    test "$rc" = 77
+    grep -x 'surface_result unavailable' surface.log
+done
 test -f /system/apps/Firefox/lib/libavcodec.so.63
 test -f /system/apps/Firefox/lib/libavutil.so.61
 test -f /system/lib/libavcodec.so.60

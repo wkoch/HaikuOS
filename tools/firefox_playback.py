@@ -116,4 +116,5 @@ def run(executable, libraries, clip):
         trace = log.read_text(errors='replace')
         dropped = validate(result, trace, clip.stem)
         direct, staged = verify_shared(trace, require_gpu=True)
-        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, descartes {dropped}, imagens compartilhadas OK, separação UV na GPU, {direct} diretas e {staged} intermediárias')
+        rejected = trace.splitlines().count('probook_import rejected')
+        print(f'Firefox Linux {clip.stem} 1080p60 via Vulkan, 300 decodificados, descartes {dropped}, imagens compartilhadas OK, separação UV na GPU, {direct} diretas e {staged} intermediárias, {rejected} importações recusadas')

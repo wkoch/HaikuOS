@@ -32,6 +32,7 @@ def prepare(work, cache, fetch):
     subprocess.run(['git','apply',SOURCE/'ffmpeg.patch',SOURCE/'vulkan.patch'],cwd=source,check=True)
     shutil.copyfile(SOURCE/'ProBookVulkan.h',source/'libavutil/ProBookVulkan.h')
     vk.shader(source/'libavutil','split')
+    vk.shader(source/'libavutil','split','byte_edges')
     shutil.copyfile(SOURCE/'ProBookVideo.h',source/'libavcodec/ProBookVideo.h')
 
 
@@ -76,11 +77,61 @@ def sample(dest):
     return dest
 
 
-def compare(folder, codec, path):
+def packets_for(folder, codec, path):
     flags = [] if codec == 'vp9' else ['-bsf:v',codec+'_mp4toannexb']
     subprocess.run(['ffmpeg','-nostdin','-y','-v','error','-i',path,'-map','0:v:0',
                     '-c','copy',*flags,'-f','tee','[f=framecrc]sizes|[f=data]packets'],
                    cwd=folder,check=True,timeout=60)
+
+
+def stage_surface(work, video):
+    # Public FFmpeg headers plus the configuration generated for the guest.
+    (video/'firefox').mkdir()
+    shutil.copyfile(SOURCE/'Surface.cpp', video/'firefox/Surface.cpp')
+    shutil.copyfile(work/vk.HEADERS/'include/vulkan/vulkan.h', video/'vulkan/vulkan.h')
+    for lib in ('libavcodec', 'libavutil'):
+        (video/lib).mkdir()
+        for header in (work/'ffmpeg'/lib).glob('*.h'):
+            shutil.copyfile(header, video/lib/header.name)
+    shutil.copyfile(work/'haiku/libavutil/avconfig.h', video/'libavutil/avconfig.h')
+    for name in ('h264.mp4', 'hevc.mp4', 'vp9.webm'):
+        clip = sample(work/name)
+        folder = video/'samples'/clip.stem
+        folder.mkdir(parents=True)
+        packets_for(folder, clip.stem, clip)
+
+
+def build_surface(folder, syntax_only=False):
+    flags = ['-Llinux/libavcodec','-Llinux/libavutil','-lavcodec','-lavutil','-ldl','-o','surface']
+    if syntax_only:
+        # Generate avconfig.h against the pinned sources, even on CI hosts
+        # without Vulkan or the matching FFmpeg development packages.
+        (folder/'linux').mkdir()
+        subprocess.run([folder/'ffmpeg/configure','--disable-all','--disable-autodetect',
+                        '--disable-x86asm','--disable-network','--disable-doc'],
+                       cwd=folder/'linux', stdout=subprocess.DEVNULL, check=True)
+        flags = ['-fsyntax-only']
+    subprocess.run(['g++','-O2','-std=c++17','-Wall','-Wextra','-Werror',
+                    '-Wno-missing-field-initializers','-Isrc','-Ilinux','-Iffmpeg',
+                    '-I'+vk.HEADERS+'/include', SOURCE/'Surface.cpp', *flags],
+                   cwd=folder, check=True)
+
+
+def present_surface(folder, codec, packets, reference):
+    libraries = os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
+    env = dict(os.environ, LD_LIBRARY_PATH=libraries,
+               PROBOOK_VIDEO_TRACE='1')
+    result = subprocess.run([folder/'surface', codec], input=packets, cwd=folder,
+                            capture_output=True, env=env, timeout=90)
+    if (result.returncode or b'Validation Error' in result.stderr or
+            b'probook_transfer' in result.stderr or b'probook_output' in result.stderr or
+            result.stdout.decode().splitlines() != [line.rsplit(' ',1)[0] for line in reference]):
+        raise ValueError('Falha na apresentação Vulkan '+codec+' '+result.stderr.decode()[-700:])
+    print(f'{codec} {len(reference)} superfícies FFmpeg apresentadas sem download pelo aplicativo', flush=True)
+
+
+def compare(folder, codec, path, surfaces=False):
+    packets_for(folder, codec, path)
     reference = []
     for mode in ('software','vulkan','cpu_split','staged','shared'):
         backend = 'software' if mode == 'software' else 'vulkan'
@@ -115,6 +166,8 @@ def compare(folder, codec, path):
             reference = rows
         elif reference != rows:
             raise ValueError('Pixels ou tempos divergentes em '+codec)
+    if surfaces:
+        present_surface(folder, codec, (folder/'packets').read_bytes(), reference)
     print(f'{codec} 300/300 quadros e tempos conferem após a transferência para o Firefox',flush=True)
 
 
@@ -152,6 +205,8 @@ def measure_transfer(folder):
                     paths = [line for line in logs if line.startswith('probook_transfer ')]
                     if len(paths) != 300:
                         raise ValueError('Separação por GPU incompleta')
+                    if logs.count('probook_import rejected') > 5:
+                        raise ValueError('Tentativas repetidas de importar memória incompatível')
                     routes.update(paths)
                 if trial:
                     times[cpu].append(elapsed)
@@ -161,13 +216,13 @@ def measure_transfer(folder):
         print(f'VP9 {allocation} {routes.pop()}, CPU em ms (separação CPU {old}, GPU {gpu})',flush=True)
 
 
-def adaptive_vp9(folder):
+def adaptive_vp9(folder, surfaces=False):
     # Independent keyframes at each resolution change, same decoder context.
     sizes = []
     packets = []
-    # 854 is not divisible by eight. Exercise the CPU split and the
-    # subsequent return to GPU output without reopening libavcodec.
-    dimensions = ['640x360', '1280x720', '640x360', '854x480', '640x360']
+    # 854 leaves a two-byte luma tail and three-byte chroma tails.
+    # 426 leaves a single chroma byte. Guard the padding after both.
+    dimensions = ['640x360', '1280x720', '640x360', '854x480', '426x240', '640x360']
     count = 30 * len(dimensions)
     for index, size in enumerate(dimensions):
         clip = folder/f'vp9-{index}.webm'
@@ -207,13 +262,15 @@ def adaptive_vp9(folder):
             tag = b'probook_transfer direct' if mode == 'shared' else b'probook_transfer staged'
             transfers = [line for line in run.stderr.splitlines()
                          if line.startswith((b'probook_transfer ', b'probook_scratch '))]
-            if transfers != [tag]*90 + [b'probook_scratch 215040'] + [tag]*30:
+            if transfers != [tag]*count:
                 raise ValueError('VP9 perdeu o caminho de transferência na troca de resolução')
         if software:
             frames = rows
         elif frames != rows or run.stderr.count(b'probook_ffmpeg vp9 vulkan ') != count:
             raise ValueError('VP9 divergiu na troca de resolução')
-    print(f'VP9 adaptativo 360p → 720p → 360p → 480p → 360p, {count}/{count} quadros e tempos conferem',flush=True)
+    if surfaces:
+        present_surface(folder, 'vp9', b''.join(packets), frames)
+    print(f'VP9 adaptativo 360p → 720p → 360p → 480p → 240p → 360p, {count}/{count} quadros e tempos conferem',flush=True)
 
 
 if __name__ == '__main__':
@@ -226,6 +283,8 @@ if __name__ == '__main__':
                         help="Recompilar FFVPX em cópia temporária do Firefox e exigir VP9 Vulkan")
     parser.add_argument("--measure-transfer", action="store_true",
                         help="Comparar tempo de CPU na transferência VP9 em Linux")
+    parser.add_argument("--surfaces", action="store_true",
+                        help="Apresentar superfícies FFmpeg pela fila Vulkan em Linux")
     args = parser.parse_args()
     if args.ffvpx and not args.firefox:
         parser.error("--ffvpx requer --firefox")
@@ -241,6 +300,9 @@ if __name__ == '__main__':
         subprocess.run(['cc','-Wall','-Werror','-Ilinux','-Iffmpeg',ROOT/'tests/firefox_video.c',
                         '-Llinux/libavcodec','-Llinux/libavutil','-lavcodec','-lavutil','-o','test'],
                        cwd=folder,check=True)
+        if args.surfaces:
+            vk.stage(folder/'src', cache, radeon_lab.fetch)
+            build_surface(folder)
         if args.ffvpx:
             binary = Path(args.firefox).resolve(strict=True)
             if not (binary.parent/'libxul.so').is_file() or not (binary.parent/ffvpx.LIB).is_file():
@@ -254,9 +316,9 @@ if __name__ == '__main__':
             args.firefox = private/binary.name
         for file in video_samples.generate(folder,include_hevc=True):
             if file.stem != 'av1':
-                compare(folder,file.stem,file)
+                compare(folder,file.stem,file,args.surfaces)
                 if args.measure_transfer and file.stem == 'vp9':
                     measure_transfer(folder)
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):
                 firefox_playback.run(args.firefox, folder/'codec', file)
-        adaptive_vp9(folder)
+        adaptive_vp9(folder,args.surfaces)

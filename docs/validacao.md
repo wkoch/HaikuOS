@@ -147,9 +147,23 @@ A última execução de `python3 tools/firefox_codec.py --firefox /usr/bin/firef
 
 Na memória compartilhada, outra rodada marcou 135 ms e 136 ms. Essa variação impede concluir que houve economia de CPU no caminho usado pelo Firefox. O ensaio exclui a renderização da página, o áudio e a apresentação. Também não mede temperatura ou bateria no ProBook.
 
+## Resultados de 0.22.0
+
+| Ambiente | O que o teste demonstrou |
+| --- | --- |
+| Radeon Navi 48 em Linux, apresentador independente | A fila Vulkan sem janela recebeu 300 superfícies de cada formato em 1080p60 (H.264, HEVC e VP9), mais 180 de VP9 adaptativo. Os tempos e as dimensões coincidiram com a referência. A aplicação não leu os pixels de volta. A fila não comprova o conteúdo visível no painel do HP. |
+| Firefox em Linux na mesma Radeon | O navegador decodificou 900 quadros, sem descartes nesta execução. Os 900 passaram pelo intermediário e houve cinco tentativas de importação recusadas em cada vídeo. A decodificação usou Vulkan e o shader separou os planos de cor. |
+| VP9 adaptativo na biblioteca | As seis etapas de 30 quadros passaram por 640 × 360, 1280 × 720, 640 × 360, 854 × 480, 426 × 240 e 640 × 360. Os pixels e tempos coincidiram nos caminhos direto e intermediário. As sentinelas no preenchimento das linhas permaneceram intactas. |
+| Método de atualização do Firefox para Haiku, isolado | Após o primeiro preenchimento de uma janela Full HD, dois retângulos de 16 × 16 em cantos opostos exigiram 2.048 bytes de cópia e uma sincronização. A caixa envolvente anterior media 8.294.400 bytes. O teste usa substitutos da API gráfica. O patch ainda precisa de uma compilação completa do Firefox. |
+| Haiku beta 6 no QEMU | As duas imagens iniciaram por USB e NVMe. O áudio de teste de 730 Hz passou em 38 janelas de 100 ms. A captura da voz pelo microfone físico permanece pendente. |
+| Haiku hrev60317 no QEMU | A janela de 960 × 540 abriu e o teste reconheceu a ausência da Radeon. O Firefox 161 reproduziu H.264, HEVC, VP9, VP8 e AV1. Cada último quadro virou uma textura WebGL, com conferência dos pixels antes e depois da sobreposição. A VM valida a composição por software. |
+| Simulador de entrada | As 1.024 sequências de nove toques passaram, além das quatro combinações de troca de dedo no fim de um arrasto. |
+
+Os [comandos reproduzíveis](../video/README.md#superfícies-do-ffmpeg) separam a apresentação, a transferência e o navegador. Não houve medição de bateria, temperatura ou uso diário no ProBook nesta versão.
+
 ## Quando migrar para o SSD
 
-**A versão 0.21.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.22.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

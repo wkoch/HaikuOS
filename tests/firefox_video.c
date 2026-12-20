@@ -98,7 +98,7 @@ static int receive(AVCodecContext *c, AVFrame *frame)
             for (int y = 0; y < h; ++y) {
                 const uint8_t *row = frame->data[i] + y * frame->linesize[i];
                 av_md5_update(md, row, w);
-                if (shared && !(frame->width & 7) && !getenv("TEST_ALLOW_PADDING"))
+                if (shared && !getenv("TEST_ALLOW_PADDING"))
                     for (int j = w; j < frame->linesize[i]; ++j)
                         if (row[j] != 0xa5) {
                             av_free(md);
