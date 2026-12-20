@@ -68,29 +68,36 @@ cp -R "$unpacked/data/licenses" "$firmware/data/"
 rm -r "$unpacked"
 mv "$work/renoir" "$firmware/data/firmware/amdgpu"
 cp "$work/data/licenses/libdrm" "$firmware/data/licenses/"
-mkdir -p "$firmware/bin"
+# The Haiku runtime loader searches %A/lib first. Only the lab Firefox
+# sees these libraries. Preserve the operating system's libavcodec.so.60.
+mkdir -p "$firmware/bin" "$firmware/apps/Firefox/lib"
+cp codec/libavcodec.so.63 codec/libavutil.so.61 "$firmware/apps/Firefox/lib/"
+chmod +x "$firmware/apps/Firefox/lib/"*.so.*
+cp codec/FFmpeg-LGPL "$firmware/data/licenses/"
 cp "$work/bin/probook-sdma" "$firmware/bin/"
 cp probook-video "$firmware/bin/"
 chmod +x "$firmware/bin/"probook-{sdma,video}
 cat > "$firmware/.PackageInfo" <<'INFO'
 name probook_radeon
-version 0.18.0-1
+version 0.19.0-1
 architecture x86_64
 summary "Testes de vídeo H.264, SDMA e firmwares AMD para o ProBook"
-description "Firmware AMD de 20261019 para as famílias Renoir, Raven e Picasso."
+description "Firmware AMD de 20261019 e FFmpeg 9.0.1 modificado para Vulkan Video no Firefox."
 vendor "ProBook Haiku"
 packager "ProBook Haiku"
 copyrights {
  "ProBook Haiku contributors"
  "Advanced Micro Devices, Inc."
+ "FFmpeg developers"
 }
 licenses {
  "MIT"
  "AMD firmware"
  "libdrm"
+ "FFmpeg-LGPL"
 }
 provides {
- probook_radeon = 0.18.0
+ probook_radeon = 0.19.0
 }
 requires {
  haiku
@@ -99,7 +106,7 @@ requires {
  vulkan_loader
 }
 INFO
-(cd "$firmware" && package create -q "$packages/probook_radeon-0.18.0-1-x86_64.hpkg")
+(cd "$firmware" && package create -q "$packages/probook_radeon-0.19.0-1-x86_64.hpkg")
 # Repack only the Vulkan driver. Use staging space on the disposable target.
 mesa=$(mktemp -d "$target/.mesa-XXXXXX")
 (cd "$mesa" && package extract /probook/mesa_radeon-26.2.6-1-x86_64.hpkg)

@@ -185,8 +185,13 @@ private:
                 return fFrame.point.id == fActive && Select();
             // An explicit lift and a new tap can share a frame. Deliver UP
             // first. Never turn a finger held during a drag into another tap.
-            pending = !wasMultiple && fFrame.activeUp && fFrame.down == 1
-                && fFrame.valid && fSlots[0].id;
+            // A complete single-contact report with a distinct tracking ID
+            // can also follow a lost lift. Only recover in counted reports,
+            // never from stale slots or a transition out of multi-touch.
+            const bool replaced = fCount && fFrame.index == 1
+                && fFrame.point.id != fActive;
+            pending = !wasMultiple && (fFrame.activeUp || replaced)
+                && fFrame.down == 1 && fFrame.valid && fSlots[0].id;
             fBlocked = fFrame.down && !pending;
             return Update(false, false, 0, 0);
         }

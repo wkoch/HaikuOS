@@ -1,15 +1,33 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>ProBook • WebGL</title>
+<title>ProBook • H.264, HEVC, VP9, WebGL e WebAssembly</title>
 <canvas id="probe" width="480" height="240"></canvas>
+<video muted playsinline></video>
 <script>
-const gl = document.getElementById("probe").getContext("webgl", {preserveDrawingBuffer:true});
-if (gl && WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0]))) {
+const video = document.querySelector("video");
+const clips = ["h264.mp4", "hevc.mp4", "vp9.webm"];
+function next() {
+    video.src = clips.shift();
+    video.play();
+}
+video.onended = () => {
+    if (video.videoWidth !== 640 || video.videoHeight !== 360 || video.currentTime < 1.9)
+        return;
+    const frame = document.createElement("canvas");
+    const ctx = frame.getContext("2d");
+    ctx.drawImage(video, 0, 0, 160, 90);
+    const rgba = ctx.getImageData(0, 0, 160, 90).data;
+    if (!rgba.some((v, i) => i % 4 === 0 && v > 160) ||
+        !rgba.some((v, i) => i % 4 === 0 && v < 60)) return;
+    if (clips.length) return next();
+    const gl = document.getElementById("probe").getContext("webgl", {preserveDrawingBuffer:true});
+    if (!gl || !WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0]))) return;
     const pixel = new Uint8Array(4);
     gl.clearColor(199/255, 73/255, 145/255, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.readPixels(20,20,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
     if (gl.getError() !== gl.NO_ERROR || pixel.join(",") !== "199,73,145,255")
         document.body.replaceChildren();
-}
+};
+next();
 </script>

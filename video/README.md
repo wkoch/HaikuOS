@@ -27,3 +27,17 @@ python3 tools/check_video.py
 ```
 
 Compara todos os quadros contra o decodificador por software em YUV420P. Em outra execução, mede a mediana de três passagens de cada caminho sem leitura de volta dos pixels, usando a soma de tempo de usuário e de sistema informada pelo FFmpeg. A saída de vídeo é descartada e os clipes são processados sem esperar pelo relógio de reprodução. Esses tempos excluem composição e apresentação e não medem autonomia nem temperatura.
+
+## Biblioteca do Firefox no laboratório 0.19.0
+
+A consulta de capacidades agora usa apenas as funções Vulkan de enumeração necessárias. O relatório separa `video_caps_device` e `video_caps_exit` da identificação `video_device` e do resultado `video_exit` da decodificação. O código 0 da consulta significa que a enumeração terminou, inclusive se todos os indicadores forem zero. O código 77 indica indisponibilidade e 1 indica falha. O leitor ainda aceita relatórios anteriores.
+
+Para reproduzir a comparação dos quadros que chegam ao navegador, instale compilador C, GNU Make, NASM, Perl, Git, binutils e FFmpeg com os codificadores indicados acima. Use uma Radeon compatível e uma versão do Firefox Linux que carregue libavcodec 63. O executável deve permitir carregar as bibliotecas do diretório temporário.
+
+```sh
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox
+```
+
+O [teste em C](../tests/firefox_video.c) confere dimensões, tempos e os três planos visíveis de cada quadro com a mesma biblioteca em modo software e em modo Vulkan. A opção `--firefox` também abre um perfil temporário por clipe MP4, sem alterar o perfil pessoal. O [teste de reprodução](../tools/firefox_playback.py) serve apenas uma página e um vídeo pela interface local, confere 300 registros de decodificação Vulkan, lê pixels finais e informa os descartes medidos pela página. Decodificar todos os quadros permite que alguns ainda sejam descartados na apresentação.
+
+A [compilação](../tools/firefox_codec.py) fixa o [FFmpeg 9.0.1](https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz) por SHA-256. As alterações estão em [ffmpeg.patch](firefox/ffmpeg.patch) e [ProBookVideo.h](firefox/ProBookVideo.h). As duas bibliotecas são dinâmicas e usam LGPL 2.1 ou posterior. O pacote inclui a licença em `data/licenses/FFmpeg-LGPL`. Ao redistribuir a imagem, disponibilize também o código-fonte correspondente, as modificações e o [script de compilação](../tools/firefox-codec.sh). Ao atualizar o Firefox ou o FFmpeg, confira a ABI carregada e repita os testes de software e hardware.

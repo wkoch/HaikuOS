@@ -1,0 +1,30 @@
+--- a/libavcodec/avcodec.c
++++ b/libavcodec/avcodec.c
+@@ -46,6 +46,7 @@
+ #include "hwconfig.h"
+ #include "internal.h"
+ #include "libavutil/refstruct.h"
++#include "ProBookVideo.h"
+
+ /**
+  * Maximum size in bytes of extradata.
+@@ -322,6 +323,9 @@
+     if (ret < 0)
+         goto free_and_end;
+
++    if (ff_codec_is_decoder(codec))
++        pb_open(avctx);
++
+     if (HAVE_THREADS && !avci->frame_thread_encoder) {
+         /* Frame-threaded decoders call FFCodec.init for their child contexts. */
+         lock_avcodec(codec2);
+@@ -719,7 +723,8 @@
+
+ int avcodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+-    return avcodec_receive_frame_flags(avctx, frame, 0);
++    int ret = avcodec_receive_frame_flags(avctx, frame, 0);
++    return ret < 0 ? ret : pb_receive(avctx, frame);
+ }
+
+ #define WRAP_CONFIG(allowed_type, field, var, field_type, sentinel_check)   \

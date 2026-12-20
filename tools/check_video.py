@@ -78,8 +78,10 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         if args.native:
             test = vulkan_video.compile_native(Path(tmp),radeon_lab.probook.CACHE/'radeon',radeon_lab.fetch)
-            subprocess.run([test,'--library'],check=True,timeout=10)
-            subprocess.run([test,'--caps'],check=True,timeout=10)
+            for option in ('--library','--caps'):
+                status = subprocess.run([test,option],timeout=10).returncode
+                if status:
+                    raise SystemExit(status)
             raise SystemExit(subprocess.run([test,'--decode'],timeout=30).returncode)
         paths = ([args.samples/name for name in ('h264.mp4','hevc.mp4','vp9.webm','av1.webm')]
                  if args.samples else video_samples.generate(tmp, include_hevc=True))

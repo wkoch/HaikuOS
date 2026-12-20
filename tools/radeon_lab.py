@@ -1,5 +1,6 @@
 """Build a separate live nightly. Never install experimental port packages on beta6."""
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -12,9 +13,9 @@ import time
 import zipfile
 
 if __package__:
-    from . import browser, check_controller, media, probook, verify, vulkan_video, radv
+    from . import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec
 else:
-    import browser, check_controller, media, probook, verify, vulkan_video, radv
+    import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec
 
 
 def sources(lock):
@@ -61,7 +62,15 @@ def guest(work, output, base, image, inputs, sysroot=False):
     firmware, mcopy = media.tools(probook.CACHE)
     script = 'radv-sysroot' if sysroot else 'lab-build' if base else 'lab-check'
     if not base:
-        inputs = [Path(__file__).with_name('lab-web.html')]
+        # A file: video in a separate file can taint the Canvas on readback.
+        page = work/'lab-web.html'
+        template = Path(__file__).with_name(page.name).read_text()
+        for name in ('h264.mp4', 'hevc.mp4', 'vp9.webm'):
+            clip = firefox_codec.sample(work/name)
+            uri = f'data:video/{clip.suffix[1:]};base64,' + base64.b64encode(clip.read_bytes()).decode('ascii')
+            template = template.replace(f'"{name}"', f'"{uri}"')
+        page.write_text(template)
+        inputs = [page]
     drive = work/(script+'.fat')
     with drive.open('wb') as disk:
         disk.truncate(320*1024**2)
@@ -97,7 +106,7 @@ def guest(work, output, base, image, inputs, sysroot=False):
                             break
                         if pixels.count(bytes.fromhex('c74991')) >= 80000:
                             painted = True
-                            print('Firefox WebGL + Wasm OK',flush=True)
+                            print('Firefox WebGL + Wasm + H.264 + HEVC + VP9 OK',flush=True)
                             break
                         time.sleep(1)
                 vm.wait(timeout=120 if kvm else 600)
@@ -167,32 +176,46 @@ def read_report(text):
         decoded = field('video_decode')
         code = field('video_exit')
         devices = [line for line in lines if line.startswith('video_device ')]
-        if lib not in ('video_library ok', 'video_library unavailable') or (
-                devices not in ([], ['video_device 1636'], ['video_device 1636', 'video_device 1636'])):
-            raise ValueError('Dispositivo ou biblioteca de vídeo inconsistente')
+        caps_ids = [line for line in lines if line.startswith('video_caps_device ')]
         caps_lines = [line for line in lines if line.startswith('video_caps ')]
-        if len(caps_lines) > 1 or (not caps_lines and len(devices) > 1):
+        separate = bool(caps_ids) or any(line.startswith('video_caps_exit ') for line in lines)
+        if lib not in ('video_library ok','video_library unavailable') or (
+                any(line != 'video_device 1636' for line in devices) or len(devices) > (1 if separate else 2)):
+            raise ValueError('Dispositivo ou biblioteca de vídeo inconsistente')
+        if separate:
+            caps_status = field('video_caps_exit')
+            caps = field('video_caps')
+            if caps_status == 'video_caps_exit 0':
+                if not caps.startswith("video_caps h264=") or caps_ids != ['video_caps_device 1636'] or lib != 'video_library ok':
+                    raise ValueError('Dispositivo da consulta de vídeo inválido')
+            elif caps_ids or (caps_status,caps) not in (
+                    ('video_caps_exit 77','video_caps unavailable'),('video_caps_exit 1','video_caps failed')):
+                raise ValueError('Estado de consulta de vídeo inconsistente')
+        elif len(caps_lines) > 1 or (not caps_lines and len(devices) > 1):
             raise ValueError('Capacidades de vídeo duplicadas ou ausentes')
         if caps_lines:
             caps = caps_lines[0]
             if caps == 'video_caps unavailable':
-                if devices:
+                if not separate and devices:
                     raise ValueError('Capacidades de vídeo ausentes com dispositivo presente')
                 result.append('Capacidades Vulkan Video indisponíveis neste boot.')
+            elif separate and caps == 'video_caps failed':
+                result.append('Falha ao consultar as capacidades Vulkan Video.')
             else:
                 match = re.fullmatch(r'video_caps h264=([01]) h265=([01]) vp9=([01]) av1=([01])', caps)
-                if not match or not devices or (code == 'video_exit 0' and (len(devices) != 2 or match[1] != '1')):
+                if not match or lib != 'video_library ok' or (not separate and not devices) or (
+                        code == 'video_exit 0' and (len(devices) != (1 if separate else 2) or match[1] != '1')):
                     raise ValueError('Capacidades de vídeo inválidas')
                 names = [name for name, flag in zip(('H.264', 'H.265', 'VP9', 'AV1'), match.groups()) if flag == '1']
                 result.append('Codecs Vulkan Video expostos: ' + (', '.join(names) if names else 'nenhum') + '.')
+        if devices and lib != 'video_library ok':
+            raise ValueError('Biblioteca ausente com dispositivo de vídeo presente')
         if code == 'video_exit 77' and decoded == 'video_decode unavailable':
-            if caps_lines and caps_lines[0] != 'video_caps unavailable' and not devices:
-                raise ValueError('Capacidades de vídeo sem dispositivo')
             result.append('Vulkan Video H.264 indisponível neste boot.')
         elif devices and lib == 'video_library ok' and code == 'video_exit 0' and (
                 decoded == 'video_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok'):
             result.append('Renoir decodificou 4 quadros H.264 Full HD via Vulkan Video. '
-                          'Os pixels conferem. A integração com o Firefox ainda não foi verificada.')
+                          'Os pixels conferem. Esta sonda não testa o Firefox.')
         elif code == 'video_exit 1' and decoded == 'video_decode failed':
             result.append('Falha no teste Vulkan Video H.264.')
         else:
@@ -212,6 +235,7 @@ def run(check_only=False):
         with tempfile.TemporaryDirectory() as tmp:
             prepare(lock, Path(tmp)/'kit')
             test = vulkan_video.compile_native(Path(tmp),probook.CACHE/'radeon',fetch)
+            firefox_codec.prepare(Path(tmp),probook.CACHE/"radeon",fetch)
             if subprocess.run([test,'--decode','external.h264'],timeout=5).returncode != 2:
                 raise ValueError('O teste Vulkan deve recusar entradas externas')
         return
@@ -261,6 +285,9 @@ def run(check_only=False):
         print('Compilando RADV para Haiku...',flush=True)
         radv.build(work/'cross',cache,fetch,sdk/'sysroot.tar',output)
         inputs.append(work/'radv')
+        print('Compilando FFmpeg privado do Firefox...',flush=True)
+        inputs.append(firefox_codec.build(work/'ffmpeg-build',cache,fetch,
+                                         output/'ffmpeg-build.log',work/'cross/root'))
         guest(work,output,builder,image,inputs)
         guest(work,output,None,image,[])
         media.save_media([image],probook.ROOT/'radeon-lab.json',output)

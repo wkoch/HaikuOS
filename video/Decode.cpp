@@ -53,6 +53,7 @@ struct Resources {
 struct Decoder {
     Resources cleanup;
     VkPhysicalDevice gpu{};
+    uint32_t deviceID = 0;
     VkPhysicalDeviceMemoryProperties memory{};
     VkDevice device{};
     uint32_t families[2] = {~0u, ~0u};
@@ -91,7 +92,7 @@ struct Decoder {
                 && p.deviceID != 0x7550
 #endif
                 ) continue;
-            printf("video_device %04x\n", p.deviceID);
+            deviceID = p.deviceID;
             return candidate;
         }
         throw 77;
@@ -101,6 +102,7 @@ struct Decoder {
     {
         uint32_t n = 0;
         gpu = SelectDevice(instance);
+        printf("video_device %04x\n", deviceID);
         GetPhysicalDeviceMemoryProperties(gpu, &memory);
         const char* extensions[] = {"VK_KHR_video_queue", "VK_KHR_video_decode_queue",
             "VK_KHR_video_decode_h264"};
@@ -493,6 +495,7 @@ struct Decoder {
             if (q[i].queueFamilyProperties.queueFlags & VK_QUEUE_VIDEO_DECODE_BIT_KHR)
                 ops |= video[i].videoCodecOperations;
         }
+        printf("video_caps_device %04x\n", deviceID);
         printf("video_caps h264=%u h265=%u vp9=%u av1=%u\n",
             unsigned(hasExt("VK_KHR_video_decode_h264") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) != 0),
             unsigned(hasExt("VK_KHR_video_decode_h265") && (ops & VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR) != 0),
@@ -533,13 +536,18 @@ void Run(bool libraryOnly, bool capsOnly)
     REQUIRE(destroy);
     loader.actions.emplace_back([destroy,instance]{ destroy(instance, nullptr); });
 #define LOAD(fn) fn = reinterpret_cast<PFN_vk##fn>(get(instance, "vk" #fn)); REQUIRE(fn);
-    ENTRY_POINTS(LOAD)
-#undef LOAD
     Decoder decoder;
     if (capsOnly) {
+        // An ICD without the decode entry points may still enumerate queues.
+        LOAD(EnumeratePhysicalDevices)
+        LOAD(GetPhysicalDeviceProperties)
+        LOAD(EnumerateDeviceExtensionProperties)
+        LOAD(GetPhysicalDeviceQueueFamilyProperties2)
         decoder.ProbeCaps(instance);
         return;
     }
+    ENTRY_POINTS(LOAD)
+#undef LOAD
     decoder.Open(instance);
     decoder.Test();
 }
@@ -561,7 +569,7 @@ int main(int argc, char** argv)
         if (library)
             puts("video_library unavailable");
         else if (caps)
-            puts("video_caps unavailable");
+            puts(code == 77 ? "video_caps unavailable" : "video_caps failed");
         else
             puts(code == 77 ? "video_decode unavailable" : "video_decode failed");
         return code;

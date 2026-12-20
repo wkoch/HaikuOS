@@ -1,0 +1,81 @@
+// Exercise the same libavcodec entry points as Firefox. Read only locally
+// generated access units paired with the packet sizes/PTS from FFmpeg's tee.
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/md5.h>
+
+static enum AVPixelFormat software(AVCodecContext *c, const enum AVPixelFormat *list)
+{
+    (void)c;
+    for (; *list != AV_PIX_FMT_NONE; ++list)
+        if (*list == AV_PIX_FMT_YUV420P)
+            return *list;
+    return AV_PIX_FMT_NONE;
+}
+
+static int receive(AVCodecContext *c, AVFrame *frame)
+{
+    int ret;
+    while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
+        if (frame->format != AV_PIX_FMT_YUV420P || frame->width <= 0 || frame->height <= 0)
+            return AVERROR_INVALIDDATA;
+        struct AVMD5 *md = av_md5_alloc();
+        if (!md) return AVERROR(ENOMEM);
+        av_md5_init(md);
+        for (int i = 0; i < 3; ++i) {
+            int w = i ? (frame->width+1)/2 : frame->width;
+            int h = i ? (frame->height+1)/2 : frame->height;
+            if (!frame->data[i] || frame->linesize[i] < w) {
+                av_free(md);
+                return AVERROR_INVALIDDATA;
+            }
+            for (int y = 0; y < h; ++y)
+                av_md5_update(md, frame->data[i] + y * frame->linesize[i], w);
+        }
+        uint8_t digest[16];
+        av_md5_final(md, digest);
+        av_free(md);
+        printf("%" PRId64 " %dx%d ", frame->pts, frame->width, frame->height);
+        for (int j = 0; j < 16; ++j) printf("%02x", digest[j]);
+        puts("");
+        av_frame_unref(frame);
+    }
+    return ret;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) return 2;
+    const AVCodec *codec = avcodec_find_decoder_by_name(argv[1]);
+    AVCodecContext *c = avcodec_alloc_context3(codec);
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
+    FILE *sizes = fopen("sizes", "r");
+    int ok = 0;
+    if (!sizes || !codec || !c || !frame || !packet) goto end;
+    c->get_format = software;
+    c->thread_count = 4;
+    if (avcodec_open2(c, codec, NULL) < 0) goto end;
+    char line[512];
+    while (fgets(line, sizeof(line), sizes)) {
+        if (line[0] == '#') continue;
+        int size;
+        int64_t dts, pts;
+        if (sscanf(line, "0,%" SCNd64 ",%" SCNd64 ",%*d,%d", &dts, &pts, &size) != 3
+            || size <= 0 || size > 16777216 || av_new_packet(packet, size) < 0
+            || fread(packet->data, 1, size, stdin) != (size_t)size) goto end;
+        packet->pts = pts;
+        packet->dts = dts;
+        if (avcodec_send_packet(c, packet) < 0 || receive(c, frame) != AVERROR(EAGAIN)) goto end;
+        av_packet_unref(packet);
+    }
+    ok = fgetc(stdin) == EOF && avcodec_send_packet(c, NULL) == 0 && receive(c, frame) == AVERROR_EOF;
+end:
+    if (sizes) fclose(sizes);
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&c);
+    return ok ? 0 : 1;
+}

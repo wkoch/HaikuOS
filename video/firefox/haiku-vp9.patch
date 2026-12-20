@@ -1,0 +1,77 @@
+diff --git a/dom/media/platforms/PDMFactory.h b/dom/media/platforms/PDMFactory.h
+--- a/dom/media/platforms/PDMFactory.h
++++ b/dom/media/platforms/PDMFactory.h
+@@ -120,6 +120,10 @@
+   nsTArray<RefPtr<PlatformDecoderModule>> mCurrentPDMs;
+   RefPtr<PlatformDecoderModule> mEMEPDM;
+   RefPtr<PlatformDecoderModule> mNullPDM;
++#if defined(MOZ_WIDGET_HAIKU) && defined(MOZ_FFMPEG)
++  RefPtr<PlatformDecoderModule> mHaikuBundled;
++  RefPtr<PlatformDecoderModule> mHaikuFFmpeg;
++#endif
+
+   DecoderDoctorDiagnostics::FlagsSet mFailureFlags;
+
+diff --git a/dom/media/platforms/PDMFactory.cpp b/dom/media/platforms/PDMFactory.cpp
+--- a/dom/media/platforms/PDMFactory.cpp
++++ b/dom/media/platforms/PDMFactory.cpp
+@@ -359,12 +359,30 @@
+                                        Maybe<MediaResult> aEarlierError) {
+   uint32_t i = aIndex;
+   auto params = SupportDecoderParams(aParams);
++#if defined(MOZ_WIDGET_HAIKU) && defined(MOZ_FFMPEG)
++  const bool preferVP9 =
++      mHaikuBundled && mHaikuFFmpeg && !params.mCDM &&
++      !params.mOptions.contains(media::Option::LowLatency) &&
++      !params.mOptions.contains(media::Option::HardwareDecoderNotAllowed) &&
++      VPXDecoder::IsVP9(params.MimeType());
++#endif
+   for (; i < mCurrentPDMs.Length(); i++) {
+-    if (mCurrentPDMs[i]->Supports(params, nullptr /* diagnostic */).isEmpty()) {
++    auto* candidate = mCurrentPDMs[i].get();
++#if defined(MOZ_WIDGET_HAIKU) && defined(MOZ_FFMPEG)
++    // Remap the same two slots on async retry. Keep the shared order intact.
++    if (preferVP9) {
++      if (candidate == mHaikuBundled.get()) {
++        candidate = mHaikuFFmpeg.get();
++      } else if (candidate == mHaikuFFmpeg.get()) {
++        candidate = mHaikuBundled.get();
++      }
++    }
++#endif
++    if (candidate->Supports(params, nullptr /* diagnostic */).isEmpty()) {
+       continue;
+     }
+     RefPtr<PlatformDecoderModule::CreateDecoderPromise> p =
+-        CreateDecoderWithPDM(mCurrentPDMs[i], aParams)
++        CreateDecoderWithPDM(candidate, aParams)
+             ->Then(
+                 GetCurrentSerialEventTarget(), __func__,
+                 [](RefPtr<MediaDataDecoder>&& aDecoder) {
+@@ -737,13 +755,20 @@
+
+ void PDMFactory::CreateContentPDMs() {
+ #ifdef MOZ_WIDGET_HAIKU
++#  ifdef MOZ_FFMPEG
++  if (StartupPDM(FFVPXRuntimeLinker::CreateDecoder())) {
++    mHaikuBundled = mCurrentPDMs.LastElement();
++  }
++  if (StaticPrefs::media_ffmpeg_enabled()) {
++    if (StartupPDM(FFmpegRuntimeLinker::CreateDecoder())) {
++      mHaikuFFmpeg = mCurrentPDMs.LastElement();
++    } else {
++      mFailureFlags += GetFailureFlagBasedOnFFmpegStatus(
++          FFmpegRuntimeLinker::LinkStatusCode());
++    }
++  }
++#  else
+   StartupPDM(FFVPXRuntimeLinker::CreateDecoder());
+-#  ifdef MOZ_FFMPEG
+-  if (StaticPrefs::media_ffmpeg_enabled() &&
+-      !StartupPDM(FFmpegRuntimeLinker::CreateDecoder())) {
+-    mFailureFlags += GetFailureFlagBasedOnFFmpegStatus(
+-        FFmpegRuntimeLinker::LinkStatusCode());
+-  }
+ #  endif
+   StartupPDM(AgnosticDecoderModule::Create(),
+              StaticPrefs::media_prefer_non_ffvpx());

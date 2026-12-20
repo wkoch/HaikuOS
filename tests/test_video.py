@@ -70,3 +70,37 @@ class VulkanVideo(unittest.TestCase):
                     caps_none.replace('video_device 1636\n', '')):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 radeon_lab.read_report(bad)
+
+    def test_independent_probes(self):
+        prefix = ('sdma_library ok\nsdma_render unavailable submitted=0\nsdma_exit 77\n'
+                  'video_library ok\n')
+        caps = 'video_caps_device 1636\nvideo_caps h264=1 h265=1 vp9=1 av1=0\nvideo_caps_exit 0\n'
+        decode = ('video_device 1636\nvideo_decode h264 1920x1080 idr=1 p=3 nv12_crc=ok\n'
+                  'video_exit 0\nLAB_REPORT\n')
+        unavailable = 'video_decode unavailable\nvideo_exit 77\nLAB_REPORT\n'
+        failed = 'video_caps failed\nvideo_caps_exit 1\n'
+        ok = prefix + caps + decode
+        self.assertIn('4 quadros', radeon_lab.read_report(ok)[-1])
+        self.assertIn('indisponível', radeon_lab.read_report(prefix + caps + unavailable)[-1])
+        rows = radeon_lab.read_report(prefix + failed + 'video_device 1636\n' + unavailable)
+        self.assertTrue(any('Falha ao consultar' in row for row in rows))
+        for bad in (ok.replace('h264=1','h264=0'), ok.replace('video_library ok','video_library unavailable'),
+                    ok.replace('video_caps_exit 0','video_caps_exit 77'),
+                    prefix + 'video_caps_device 1636\n' + caps + decode,
+                    prefix + 'video_caps_device 1636\nvideo_caps unavailable\nvideo_caps_exit 0\n' + decode,
+                    prefix + caps + 'video_device 1636\n' + decode,
+                    prefix + failed.replace('exit 1','exit 77') + unavailable):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                radeon_lab.read_report(bad)
+
+    def test_browser_playback(self):
+        from tools.firefox_playback import validate
+        quality = dict(width=1920, height=1080, ms=5000, total=300, dropped=1, bright=True, dark=True)
+        frame = 'probook_ffmpeg h264 vulkan 1920x1080 yuv420p\n'
+        self.assertEqual(validate(quality, frame * 300), 1)
+        for trace in (frame * 299, frame * 301, (frame * 300).replace('vulkan','software',1)):
+            with self.assertRaises(ValueError):
+                validate(quality, trace)
+        for field, value in [('ms',4990), ('total',298), ('dropped',300), ('bright',False), ('dark',False)]:
+            with self.assertRaises(ValueError):
+                validate({**quality, field:value}, frame * 300)

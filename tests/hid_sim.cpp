@@ -156,6 +156,21 @@ int main()
     Screen flat(1, true);
     assert(flat.Feed(1, b) && flat.touch.pressed && flat.touch.y == 1);
     assert(flat.Feed(1, up) && !flat.touch.pressed && flat.touch.y == 1);
+    for (unsigned slots : {1u,2u}) {
+        Screen lost(slots);
+        // No lift in the input stream between two distinct contact IDs.
+        assert(lost.Feed(1,a));
+        assert(lost.Feed(1,b) && !lost.event.buttons && lost.event.xpos == 1);
+        assert(lost.touch.pending && lost.Move());
+        assert(lost.event.clicks == 1 && lost.event.buttons == 1 && lost.event.ypos == 1);
+        assert(lost.Feed(1,b) && !lost.touch.pending && !lost.event.clicks);
+        assert(lost.Feed(0,up) && !lost.event.buttons && !lost.touch.pending);
+    }
+    Screen drag(2);
+    assert(drag.Feed(1,a) && drag.Feed(2,a,b));
+    assert(drag.Feed(1,b) && !drag.event.buttons && !drag.touch.pending);
+    assert(!drag.Feed(1,b)); // The remaining finger was already held.
+    assert(!drag.Feed(0,up) && drag.Feed(1,b));
     Sweep(1);
     Sweep(2);
     puts("1024 sequences of nine touches and releases OK");

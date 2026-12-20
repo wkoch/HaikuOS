@@ -107,3 +107,9 @@ Para um disco dedicado em UEFI, confirme o destino no DriveSetup. Use GPT, uma p
 As duas imagens da beta 6 iniciaram por USB e NVMe virtuais. No teste NVMe da imagem com I²C, o Firefox registrou 60,1 chamadas de animação por segundo. Os vídeos de cinco segundos em H.264, VP9 e AV1 tiveram 300 quadros cada e nenhuma perda registrada. A CPU da VM marcou 26,8%, 28,1% e 28,6%, respectivamente. O caminho de gravação e escuta reproduziu o tom injetado de 730 Hz em 39 janelas de 100 ms.
 
 A [validação de vídeo](graficos.md#vulkan-video-na-versão-0180) separa a inicialização da imagem de laboratório do ensaio em GPU física no Linux. A execução virtual não usou uma Radeon do host.
+
+## Resultados de 0.19.0
+
+As imagens da beta 6 passaram nas quatro inicializações virtuais USB e NVMe. No Firefox da imagem I²C, a animação registrou 60,2 chamadas por segundo e os clipes de H.264, VP9 e AV1 registraram 300 quadros cada, sem descartes nesta execução. O teste de áudio reconheceu o sinal sintético de 730 Hz em 39 janelas de 100 ms. A entrada física do microfone segue sem confirmação.
+
+A [imagem Radeon](graficos.md#firefox-e-vulkan-video-na-versão-0190) tem um teste independente e sem rede. A página incorpora três clipes no HTML para permitir a leitura de pixels pelo Canvas. A aprovação exige o fim dos três vídeos, pixels claros e escuros em cada um, o marcador WebGL na tela da VM e o registro do FFmpeg privado para H.264 e H.265. A ausência de GPU AMD na VM deve produzir o código 77 para a consulta de capacidades e a decodificação Vulkan.

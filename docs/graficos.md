@@ -1,4 +1,4 @@
-# Vídeo e navegação no ProBook 0.18.0
+# Vídeo e navegação no ProBook 0.19.0
 
 ## Firefox no Haiku
 
@@ -128,9 +128,9 @@ A imagem separada `probook-radeon-lab.img` usa [Haiku hrev60317 x86_64](https://
 ### Como reproduzir
 
 1. Execute `python3 tools/probook.py images` e `python3 tools/probook.py verify` para a base normal.
-2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
+2. Para o RADV instale também Clang com suporte ao alvo Haiku, LLD, LLVM, Meson, Ninja, pkg-config, flex, bison, glslangValidator, Mako, PyYAML e packaging. Para o FFmpeg privado, inclua GNU Make, Perl, NASM e binutils. O FFmpeg do host precisa dos codificadores libx264, libx265 e libvpx. A compilação foi desenvolvida com Clang 23 e Meson 1.12.1. Ajuste a concorrência com `RADV_JOBS` se necessário. O padrão é seis.
 3. Execute `python3 tools/radeon_lab.py` para criar e verificar a terceira imagem. O [manifesto separado](../radeon-lab.json) fixa a revisão e os SHA-256. O processo extrai o firmware das famílias Renoir, Raven e Picasso, mantém as licenças e adiciona o Firefox, a Leitura ProBook e a biblioteca libffi.
-4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
+4. Consulte `out/radeon-lab/radv-build.log`, `out/radeon-lab/ffmpeg-build.log`, `out/radeon-lab/lab-build.log` e `out/radeon-lab/lab-check.log`. A mídia validada e sua soma ficam em `out/radeon-lab/media/`. Uma falha conserva a mídia anterior. Não misture pacotes de kernel entre as versões.
 
 Para validar as fontes sem montar a imagem, execute `python3 tools/radeon_lab.py --check`. A integração contínua executa esse teste a cada envio. Para atualizar a base de laboratório, confirme a revisão com `git ls-remote https://review.haiku-os.org/haiku refs/tags/hrev60317` usando a tag desejada. Revise também os limites do porte, as versões e as verificações de revisão em `tools/lab-build.sh`, `tools/radv-sysroot.sh` e `tools/radv.py`. A rotina de atualização da beta 6 mantém esse laboratório isolado.
 
@@ -167,7 +167,7 @@ A [receita de compilação original](https://github.com/hans2294/haiku-amdgpu/bl
 
 O [preparo do driver](../tools/radv.py) fixa por SHA-256 a Mesa 26.2.6, o libdrm 2.4.134 e o código do porte. Uma VM sem rede exporta os cabeçalhos e as bibliotecas da mesma nightly. A compilação cruzada no Linux produz apenas `libvulkan_radeon.so`. O processo confere as opções efetivas do compilador e a vinculação ao Haiku antes de substituir essa biblioteca no pacote local `mesa_radeon-26.2.6-2`. Os demais componentes da Mesa vêm do pacote original. A imagem beta 6 continua separada.
 
-O [teste nativo de vídeo](../video/README.md) executa automaticamente no laboratório e inclui o resultado no relatório. O modo `--caps` lista quais codecs (`H.264`, `H.265`, `VP9` e `AV1`) o driver expõe em uma fila de decodificação Vulkan Video (`video_caps`). Em seguida, `--decode` verifica um quadro H.264 inicial e três quadros dependentes. O teste usa leitura de volta para comparação e não serve como reprodutor. A integração no Firefox ainda exige que o decodificador do navegador acione o backend e entregue superfícies ao compositor. A confirmação de WebGL ou da cópia SDMA não comprova essa etapa.
+O [teste nativo de vídeo](../video/README.md) executa automaticamente no laboratório e inclui o resultado no relatório. O modo `--caps` lista quais codecs (`H.264`, `H.265`, `VP9` e `AV1`) o driver expõe em uma fila de decodificação Vulkan Video (`video_caps`). Em seguida, `--decode` verifica um quadro H.264 inicial e três quadros dependentes. O teste usa leitura de volta para comparação e não serve como reprodutor. Esse programa é independente da biblioteca do Firefox introduzida na versão 0.19.0. A confirmação de WebGL ou da cópia SDMA não comprova essa etapa.
 
 A [tabela do driver AMD para Renoir](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/soc15.c#L138-L154) inclui H.264, H.265 e VP9. AV1 precisa de decodificação por software nesse notebook. Habilitar o codec na compilação permite testar outras GPUs compatíveis. O firmware e a presença de uma fila de vídeo compatível ainda precisam ser confirmados no Haiku físico.
 
@@ -187,3 +187,24 @@ Na Radeon Navi 48 `1002:7550` em Linux, o teste C++ passou nos quatro quadros co
 As colunas de CPU mostram a mediana de três execuções do FFmpeg 9.0.1 sem exibição, em uma etapa separada da comparação de pixels. No caminho Vulkan a imagem permanece na GPU. Esses números são tempo acumulado de CPU do processo. A medição não inclui renderização da página, apresentação, áudio, gasto energético ou aquecimento. A GPU usada no ensaio é diferente da integrada ao notebook.
 
 Para comparar sistemas no mesmo notebook, os dados relevantes são o consumo de memória em repouso, o tempo entre quadros durante rolagem e reprodução, as perdas de quadros, o uso da CPU e do motor de vídeo, a potência e a temperatura estabilizadas. A mesma tela, brilho, taxa de atualização, página original, codec e duração evitam confundir o efeito do modo de leitura com o do sistema operacional. Os testes em VM não permitem classificar o Haiku frente ao Ubuntu ou ao Windows 11.
+
+## Firefox e Vulkan Video na versão 0.19.0
+
+A imagem de laboratório usa o Firefox 161 do HaikuPorts. O pacote ProBook acrescenta `libavcodec.so.63` e `libavutil.so.61` em `/system/apps/Firefox/lib`. A versão 60 do sistema permanece em `/system/lib`. A beta 6 não recebe essas bibliotecas. Os [testes e fontes do FFmpeg modificado](../video/README.md#biblioteca-do-firefox-no-laboratório-0190) estão separados da sonda de quatro quadros.
+
+O [código de integração](../video/firefox/ProBookVideo.h) tenta usar Vulkan Video para H.264, HEVC e VP9 em 4:2:0 de 8 bits. Exige o dispositivo de renderização e a Radeon 1002:1636 no Haiku. No Linux de desenvolvimento também aceita a 1002:7550. Sem dispositivo disponível, a reprodução segue por software. Se a negociação do formato de hardware falhar, o FFmpeg pode escolher o formato de software. Uma falha depois de iniciada a decodificação pode interromper o vídeo. Para forçar a CPU em um processo novo, use `PROBOOK_VIDEO_SOFTWARE=1`. Para diagnóstico, `PROBOOK_VIDEO_TRACE=1` envia ao terminal uma linha por quadro com codec, caminho, dimensões e formato. Ambos ficam desligados por padrão.
+
+A biblioteca usa a [transferência de quadros do FFmpeg](https://ffmpeg.org/doxygen/trunk/hw__decode_8c-example.html) para a RAM. Reaproveita o plano de luminância baixado e separa os componentes de cor do NV12 para que o Firefox receba YUV420P. Essa etapa e a apresentação ainda custam CPU e largura de banda. Composição acelerada e entrega direta de superfícies ao compositor continuam pendentes. Os tempos de CPU da tabela de 0.18.0 excluem essa transferência.
+
+| Teste | Resultado obtido |
+|---|---|
+| Linux, Radeon Navi 48, biblioteca privada | Os 900 quadros de H.264, H.265 e VP9 em 1080p60 tiveram os mesmos pixels e tempos de apresentação da CPU depois da transferência. |
+| Firefox Linux, Navi 48, perfil temporário | H.264 e H.265 registraram 300 quadros Vulkan cada e zero descartes nesta execução. A página leu os pixels finais. |
+| Firefox Haiku, QEMU sem Radeon | A biblioteca privada registrou 60 quadros por software de H.264 e 60 de H.265. Os três clipes, incluindo VP9, terminaram e passaram pela leitura dos pixels. O teste também exigiu WebGL e WebAssembly. |
+| ProBook físico | Ainda sem medição de uso da VCN, fluidez, temperatura ou autonomia. |
+
+### Prioridade do VP9
+
+O VP9 tocou nos dois navegadores sem passar pelo FFmpeg privado. O [porte do HaikuPorts](https://github.com/haikuports/haikuports/blob/e739e3070ea3e7fee0b11f358232be2957b2ed09/www-client/firefox/patches/firefox-161.0.patchset) registra o FFVPX antes do FFmpeg em `CreateContentPDMs`. O [patch opcional](../video/firefox/haiku-vp9.patch) troca a prioridade dos dois para VP9 comum quando ambos iniciaram. Preserva a ordem dos demais módulos, a segunda tentativa com o FFVPX e a preferência original para baixa latência, conteúdo com CDM e pedidos que proíbem hardware.
+
+Para conferir o patch, use os [fontes do Firefox 161.0](https://archive.mozilla.org/pub/firefox/releases/161.0/source/firefox-161.0.source.tar.xz) após aplicar o patchset do HaikuPorts. Execute `python3 tools/check_vp9.py /caminho/firefox-161.0` na raiz deste projeto. O script aplica a mudança em cópias temporárias e compila o trecho de seleção com módulos simulados. A verificação cobre 64 combinações e quatro posições de retomada. A alteração ainda requer uma compilação do Firefox com esse patch adicional e um teste no navegador. O pacote pré-compilado da imagem não inclui a alteração.

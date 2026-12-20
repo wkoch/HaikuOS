@@ -35,17 +35,33 @@ grep -qx 'sdma_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'gpu_gl_pixel ok' "$HOME"/Desktop/ProBook-Radeon-*
 probook-sdma --library | grep -x 'sdma_library ok'
 grep -qx 'video_library ok' "$HOME"/Desktop/ProBook-Radeon-*
+grep -qx 'video_caps_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_caps unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_decode unavailable' "$HOME"/Desktop/ProBook-Radeon-*
 grep -qx 'video_exit 77' "$HOME"/Desktop/ProBook-Radeon-*
+test -f /system/apps/Firefox/lib/libavcodec.so.63
+test -f /system/apps/Firefox/lib/libavutil.so.61
+test -f /system/lib/libavcodec.so.60
+test ! -e /system/lib/libavcodec.so.63
 profile=$(mktemp -d)
-/system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
+PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!
-sleep 18
+for step in {1..40}; do
+    frames=$(grep -cx 'probook_ffmpeg h264 software 640x360 yuv420p' firefox.log || true)
+    hevc=$(grep -cx 'probook_ffmpeg hevc software 640x360 yuv420p' firefox.log || true)
+    if (( frames >= 60 && hevc >= 60 )); then break; fi
+    sleep 1
+done
+# Allow the terminal video event, Canvas readback and QEMU screenshot.
+sleep 8
 if ! kill -0 "$pid"; then
     tail -20 firefox.log
     exit 1
 fi
+vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
 kill "$pid"
 wait "$pid" || true
+echo "Firefox private FFmpeg software h264=$frames hevc=$hevc vp9=$vp9"
+(( frames >= 60 && hevc >= 60 ))
+if grep -q '^probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi
 echo LAB_CHECKED

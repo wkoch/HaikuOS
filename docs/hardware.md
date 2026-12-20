@@ -163,3 +163,9 @@ Nas leituras diretas do AMDI0010, o controlador passa a compartilhar um prazo en
 Para 64 bytes com todas as notificações perdidas no simulador, a espera acumulada cai de 128 ms para 17,75 ms. Sem receber dados, o orçamento se esgota em 56 ms. A simulação não inclui o agendamento do sistema real nem confirma a causa das pausas no HP.
 
 O teste **Gravar e ouvir** escolhe o canal pela energia do sinal variável em janelas de 20 ms, descontando a janela mais forte de cada lado. Assim um clique isolado não se sobrepõe a uma gravação contínua de baixo volume no outro canal. O ganho da reprodução de teste sobe até 32 vezes, com o pico limitado a 16% da escala. O volume do sistema e o driver HDA permanecem inalterados. A presença da voz no microfone físico continua sem confirmação.
+
+## Recuperação de toque na versão 0.19.0
+
+Quando falta o evento de retirada do dedo, o próximo toque pode chegar com outro identificador. O [driver ELAN](../native/ProBookContacts.h) agora solta o contato anterior na última posição válida e entrega o novo toque na leitura seguinte. Para inferir essa troca, exige um relatório completo com contagem explícita, um único contato e um identificador diferente. Depois de vários dedos na tela, um dedo que permanece apoiado continua sem gerar um clique novo.
+
+O [simulador HID](../tests/hid_sim.cpp) reproduz a perda da retirada em descritores com uma e duas posições e testa a transição de dois dedos para um. Um contato que reutilize o mesmo identificador sem enviar a retirada ainda pode parecer um arrasto. O teste cobre a tela. A origem das pausas do touchpad físico continua em investigação.
