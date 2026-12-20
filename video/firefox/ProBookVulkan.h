@@ -71,7 +71,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     AVVkFrame *frame = (AVVkFrame *)src->data[0];
     const int w = src->width, h = src->height;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    AVBufferRef *host = NULL;
+    FFVkBuffer *host = NULL;
     VkDescriptorImageInfo views[2] = { 0 };
     VkWriteDescriptorSet writes[3] = { 0 };
     VkImageMemoryBarrier2 images[AV_NUM_DATA_POINTERS];
@@ -119,7 +119,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         --fp->pb_retry;
     } else if (ready && attempt) {
         pthread_mutex_unlock(&init_lock);
-        direct = ff_vk_host_map_buffer(ctx, &host, dst->data[0], dst->buf[0], usage) >= 0;
+        direct = ff_vk_host_map_buffer(ctx, &host, dst->data[0], end - offset[0], dst->buf[0], usage) >= 0;
         if (!direct && trace && !strcmp(trace, "1"))
             fprintf(stderr, "probook_import rejected\n");
         pthread_mutex_lock(&init_lock);
@@ -132,7 +132,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     if (!ready)
         goto done;
 
-    FFVkBuffer *out = (FFVkBuffer *)host->data;
+    FFVkBuffer *out = host;
     size_t base = out->virtual_offset;
     if (base + end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
         goto done;
@@ -176,8 +176,10 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         goto done;
     err = ff_vk_exec_add_dep_frame(ctx, exec, src, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    if (err < 0)
+    if (err < 0) {
+        ff_vk_exec_discard(ctx, exec);
         goto done;
+    }
     ff_vk_frame_barrier(ctx, exec, src, images, &count,
                         VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                         VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -201,11 +203,8 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     err = ff_vk_exec_submit(ctx, exec);
     if (err < 0)
         goto done;
-    // ff_vk_exec_wait discards the result. Do not publish stale pixels if
-    // the device was lost while the shader was in flight.
-    if (vk->WaitForFences(p->p.act_dev, 1, &exec->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-        err = AVERROR_EXTERNAL;
-    ff_vk_exec_discard_deps(ctx, exec);
+    // The private wait reports device loss while retiring dependencies.
+    err = ff_vk_exec_wait(ctx, exec);
     if (err >= 0 && !direct) {
         err = ff_vk_flush_buffer(ctx, out, 0, VK_WHOLE_SIZE, 0);
         if (err < 0)
@@ -225,6 +224,6 @@ done:
     for (int i = 0; i < 2; i++)
         if (views[i].imageView)
             vk->DestroyImageView(p->p.act_dev, views[i].imageView, p->p.alloc);
-    av_buffer_unref(&host);
+    av_refstruct_unref(&host);
     return err;
 }

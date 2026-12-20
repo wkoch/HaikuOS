@@ -32,7 +32,7 @@ Compara todos os quadros contra o decodificador por software em YUV420P. Em outr
 
 A consulta de capacidades agora usa apenas as funções Vulkan de enumeração necessárias. O relatório separa `video_caps_device` e `video_caps_exit` da identificação `video_device` e do resultado `video_exit` da decodificação. O código 0 da consulta significa que a enumeração terminou, inclusive se todos os indicadores forem zero. O código 77 indica indisponibilidade e 1 indica falha. O leitor ainda aceita relatórios anteriores.
 
-Para reproduzir a comparação dos quadros que chegam ao navegador, instale compilador C, GNU Make, NASM, Perl, Git, binutils e FFmpeg com os codificadores indicados acima. Use uma Radeon compatível e uma versão do Firefox Linux que carregue libavcodec 63. O executável deve permitir carregar as bibliotecas do diretório temporário.
+Para reproduzir a comparação dos quadros que chegam ao navegador, instale compilador C, GNU Make, NASM, Perl, Git, binutils, pkg-config, os cabeçalhos do libdrm (libdrm-dev) e FFmpeg com os codificadores indicados acima. Use uma Radeon compatível e uma versão do Firefox Linux que carregue libavcodec 63. O executável deve permitir carregar as bibliotecas do diretório temporário.
 
 ```sh
 python3 tools/firefox_codec.py --firefox /usr/bin/firefox
@@ -40,7 +40,7 @@ python3 tools/firefox_codec.py --firefox /usr/bin/firefox
 
 O [teste em C](../tests/firefox_video.c) confere dimensões, tempos e os três planos visíveis de cada quadro com a mesma biblioteca em modo software e em modo Vulkan. A opção `--firefox` também abre um perfil temporário por clipe MP4, sem alterar o perfil pessoal. O [teste de reprodução](../tools/firefox_playback.py) serve apenas uma página e um vídeo pela interface local, confere 300 registros de decodificação Vulkan, lê pixels finais e informa os descartes medidos pela página. Decodificar todos os quadros permite que alguns ainda sejam descartados na apresentação.
 
-A [compilação](../tools/firefox_codec.py) fixa o [FFmpeg 9.0.1](https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz) por SHA-256. As alterações estão em [ffmpeg.patch](firefox/ffmpeg.patch) e [ProBookVideo.h](firefox/ProBookVideo.h). As duas bibliotecas são dinâmicas e usam LGPL 2.1 ou posterior. O pacote inclui a licença em `data/licenses/FFmpeg-LGPL`. Ao redistribuir a imagem, disponibilize também o código-fonte correspondente, as modificações e o [script de compilação](../tools/firefox-codec.sh). Ao atualizar o Firefox ou o FFmpeg, confira a ABI carregada e repita os testes de software e hardware.
+A [compilação](../tools/firefox_codec.py) fixa o [FFmpeg 9.1](https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz) por SHA-256. As alterações estão em [ffmpeg.patch](firefox/ffmpeg.patch) e [ProBookVideo.h](firefox/ProBookVideo.h). As duas bibliotecas são dinâmicas e usam LGPL 2.1 ou posterior. O pacote inclui a licença em `data/licenses/FFmpeg-LGPL`. Ao redistribuir a imagem, disponibilize também o código-fonte correspondente, as modificações e o [script de compilação](../tools/firefox-codec.sh). Ao atualizar o Firefox ou o FFmpeg, confira a ABI carregada e repita os testes de software e hardware.
 
 ## FFVPX e VP9 em 0.20.0
 
@@ -82,7 +82,18 @@ python3 tools/check_compositor.py
 
 A primeira rotina compara a ordem, os tempos e as dimensões de cada superfície com a referência por software. Rejeita um retorno pela transferência YUV do navegador. A verificação dos pixels decodificados ocorre separadamente nos ensaios de transferência. O modo `--compose` continua verificando a composição RGBA em quatro quadros conhecidos. O modo `--present` usa o mesmo algoritmo e escreve diretamente na imagem adquirida. Ele confirma a entrega à fila e dispensa o retorno de pixels para calcular hashes.
 
-A segunda rotina baixa o patchset do Firefox 161 fixado por revisão e SHA-256, aplica [haiku-compositor.patch](firefox/haiku-compositor.patch) ao arquivo original e compila o método alterado com [objetos de teste](../tests/firefox_compositor.cpp). Ela mede os bytes copiados e testa recorte, passos diferentes, regiões vazias, redimensionamento e falha ao obter o bloqueio da janela. Para uma compilação completa, aplique `git apply /caminho/para/haiku-compositor.patch` na raiz do código do Firefox já preparado pelo HaikuPorts, antes de compilar o Gecko.
+A segunda rotina baixa o patchset do Firefox 161 fixado por revisão e SHA-256, aplica [haiku-compositor.patch](firefox/haiku-compositor.patch) ao arquivo original e compila a classe alterada com [objetos de teste](../tests/firefox_compositor.cpp). Ela mede os bytes copiados e testa recorte, regiões vazias, redimensionamento, falhas de alocação, desenho concorrente e encerramento durante a escrita. Para uma compilação completa, aplique `git apply /caminho/para/haiku-compositor.patch` na raiz do código do Firefox já preparado pelo HaikuPorts, antes de compilar o Gecko.
+
+### Exportação direta no Firefox em Linux
+
+Use também Weston com os módulos headless, GL e kiosk-shell (testado com Weston 16), um Firefox com o suporte Vulkan do Gecko e acesso a uma Radeon pelo DRM. Para executar as duas comparações juntas, use
+
+```sh
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --surfaces --webrender
+```
+
+- `--webrender` abre uma sessão Wayland temporária para cada passagem e usa o executável original do Firefox. O perfil descartável ativa a decodificação Vulkan e a preferência pelo FFmpeg do sistema, que aponta para as bibliotecas locais. Alterna `media.hardware-video-decoding-vulkan.direct-export.enabled` e compara o último quadro. O [verificador](../tools/webrender.py) requer os registros detalhados de FFmpegVideo e Dmabuf no formato do Firefox 162. A ausência dos marcadores impede confirmar a rota. Um WebM adicional reúne seis segmentos VP9 sem recodificação. A página observa as dimensões via `requestVideoFrameCallback` e o teste compara a sequência com os registros do decodificador.
+- `--surfaces` testa o apresentador fora do navegador. Além do caso com um dispositivo, ele importa a memória e o semáforo de cada quadro em outro dispositivo lógico da mesma GPU. A passagem de verificação faz uma leitura separada para comparar todos os pixels visíveis com a saída por software. O ensaio inclui mudanças de resolução em VP9.
 
 ### Diagnósticos opcionais na imagem de laboratório
 
@@ -93,6 +104,7 @@ probook-video --present
 /system/apps/Firefox/probook-surface vp9
 /system/apps/Firefox/probook-surface h264
 /system/apps/Firefox/probook-surface hevc
+/system/apps/Firefox/probook-surface vp9 --shared
 ```
 
 O código de saída 77 indica recurso indisponível. A indicação `readback=0` refere-se ao aplicativo. O caminho interno da apresentação no Mesa e a janela de uma página do Firefox precisam de medidas próprias.

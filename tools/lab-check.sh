@@ -49,10 +49,14 @@ grep -x 'present_result unavailable' present.log
 for codec in h264 hevc vp9; do
     test -s /system/data/probook/video/"$codec"/packets
     test -s /system/data/probook/video/"$codec"/sizes
-    rc=0
-    /system/apps/Firefox/probook-surface "$codec" >surface.log 2>&1 || rc=$?
-    test "$rc" = 77
-    grep -x 'surface_result unavailable' surface.log
+    for mode in normal shared; do
+        args=("$codec")
+        if [[ $mode == shared ]]; then args+=(--shared); fi
+        rc=0
+        /system/apps/Firefox/probook-surface "${args[@]}" >surface.log 2>&1 || rc=$?
+        test "$rc" = 77
+        grep -x 'surface_result unavailable' surface.log
+    done
 done
 test -f /system/apps/Firefox/lib/libavcodec.so.63
 test -f /system/apps/Firefox/lib/libavutil.so.61

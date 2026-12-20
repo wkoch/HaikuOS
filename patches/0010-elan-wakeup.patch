@@ -1,0 +1,68 @@
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -230,35 +230,38 @@
+ {
+ 	// The I2C transfer runs synchronously. The mouse/tablet handlers retry
+ 	// B_BUSY, checking close and removal in between attempts.
++	// Subscribe before checking either lock or queue. An owner may release
++	// the report between the failed lock attempt and the start of Wait().
++	ConditionVariableEntry entry;
++	fConditionVariable.Add(&entry);
++	const bigtime_t start = system_time();
++	bigtime_t retryAt = 0;
+ 	if (atomic_test_and_set(&fBusyCount, 1, 0) == 0) {
+-		// Consume a queued button edge under the same lock as a fresh report.
+ 		if (pending != NULL && *pending)
+ 			return B_OK;
+-		// Register before checking the queue to cover a packet arriving
+-		// between the check and the actual wait.
+-		ConditionVariableEntry entry;
+-		fConditionVariable.Add(&entry);
+-		bigtime_t retryAt = 0;
+ 		status_t status = fParser->Device()->MaybeScheduleTransfer(this, retryAt);
+ 		if (status == B_OK)
+ 			return B_OK;
+ 		atomic_set(&fBusyCount, 0);
+ 		if (status != B_BUSY)
+ 			return status;
+-		const bigtime_t now = system_time();
+-		if (retryAt > now) {
+-			// Respect the caller's shorter timeout. Recheck removal even
+-			// during transport backoff, without polling every 3 ms.
+-			if (retryAt - now > 9000)
+-				retryAt = now + 9000;
+-			if (timeout >= 0 && timeout < retryAt - now)
+-				retryAt = now + timeout;
+-			status = entry.Wait(B_ABSOLUTE_TIMEOUT | B_CAN_INTERRUPT, retryAt);
+-			return status == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
+-		}
+-	}
+-	// Contended or overrun. Keep the bounded fallback instead of spinning.
+-	return snooze(3000) == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
++	}
++
++	const bigtime_t now = system_time();
++	// A contended lock has no bus deadline. Retain the bounded fallback
++	// and charge time spent in PollInput against short caller timeouts.
++	bigtime_t delay = retryAt > now ? retryAt - now : 3000;
++	if (delay > 9000)
++		delay = 9000;
++	if (timeout >= 0) {
++		const bigtime_t elapsed = now - start;
++		if (elapsed >= timeout)
++			return B_BUSY;
++		if (delay > timeout - elapsed)
++			delay = timeout - elapsed;
++	}
++	status_t result = entry.Wait(B_ABSOLUTE_TIMEOUT | B_CAN_INTERRUPT, now + delay);
++	return result == B_INTERRUPTED ? B_INTERRUPTED : B_BUSY;
+ }
+
+
+@@ -266,5 +269,6 @@
+ HIDReport::DoneProcessing()
+ {
+ 	atomic_add(&fBusyCount, -1);
++	fConditionVariable.NotifyAll();
+ }
+ #endif // !USERLAND_HID

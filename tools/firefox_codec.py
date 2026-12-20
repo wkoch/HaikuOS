@@ -13,9 +13,9 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'video/firefox'
-VERSION = '9.0.1'
+VERSION = '9.1'
 ARCHIVE = f'ffmpeg-{VERSION}.tar.xz'
-SHA = 'cf38e0e28c7e5605942c4a77755349b0145804a397af37eb1fb4c77cb237f635'
+SHA = '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
 LIBS = ('libavcodec.so.63','libavutil.so.61')
 
 
@@ -31,6 +31,7 @@ def prepare(work, cache, fetch):
     (work/f'ffmpeg-{VERSION}').rename(source)
     subprocess.run(['git','apply',SOURCE/'ffmpeg.patch',SOURCE/'vulkan.patch'],cwd=source,check=True)
     shutil.copyfile(SOURCE/'ProBookVulkan.h',source/'libavutil/ProBookVulkan.h')
+    shutil.copyfile(SOURCE/"ProBookExternal.h",source/"libavutil/ProBookExternal.h")
     vk.shader(source/'libavutil','split')
     vk.shader(source/'libavutil','split','byte_edges')
     shutil.copyfile(SOURCE/'ProBookVideo.h',source/'libavcodec/ProBookVideo.h')
@@ -50,6 +51,8 @@ def build(work, cache, fetch, log, sdk=None):
     for name in LIBS:
         file = work/target/name.split('.')[0]/name
         deps = subprocess.check_output(['readelf','-d',file],text=True)
+        if name.startswith('libavutil') and '[libdrm.so' not in deps:
+            raise ValueError('FFmpeg sem suporte ao DRM')
         if sdk and ('[libroot.so]' not in deps or 'libc.so.6' in deps):
             raise ValueError('FFmpeg não foi vinculado ao Haiku')
         shutil.copyfile(file,dest/name)
@@ -121,13 +124,18 @@ def present_surface(folder, codec, packets, reference):
     libraries = os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
     env = dict(os.environ, LD_LIBRARY_PATH=libraries,
                PROBOOK_VIDEO_TRACE='1')
-    result = subprocess.run([folder/'surface', codec], input=packets, cwd=folder,
-                            capture_output=True, env=env, timeout=90)
-    if (result.returncode or b'Validation Error' in result.stderr or
-            b'probook_transfer' in result.stderr or b'probook_output' in result.stderr or
-            result.stdout.decode().splitlines() != [line.rsplit(' ',1)[0] for line in reference]):
-        raise ValueError('Falha na apresentação Vulkan '+codec+' '+result.stderr.decode()[-700:])
-    print(f'{codec} {len(reference)} superfícies FFmpeg apresentadas sem download pelo aplicativo', flush=True)
+    for mode in ([], ['--shared'], ['--verify-shared']):
+        result = subprocess.run([folder/'surface', codec, *mode], input=packets, cwd=folder,
+                                capture_output=True, env=env, timeout=90)
+        verify = mode == ['--verify-shared']
+        expected = reference if verify else [line.rsplit(' ',1)[0] for line in reference]
+        if (result.returncode or b'Validation Error' in result.stderr or
+                (not verify and b'probook_transfer' in result.stderr) or
+                b'probook_output' in result.stderr or result.stdout.decode().splitlines() != expected):
+            raise ValueError(f'Falha Vulkan {codec} {mode} rc={result.returncode} ' +
+                             result.stderr.decode()[-700:] + result.stdout.decode()[:150])
+    print(f'{codec} {len(reference)} superfícies apresentadas com um e dois dispositivos Vulkan, '
+          'pixels importados conferidos em passagem separada', flush=True)
 
 
 def compare(folder, codec, path, surfaces=False):
@@ -271,6 +279,17 @@ def adaptive_vp9(folder, surfaces=False):
     if surfaces:
         present_surface(folder, 'vp9', b''.join(packets), frames)
     print(f'VP9 adaptativo 360p → 720p → 360p → 480p → 240p → 360p, {count}/{count} quadros e tempos conferem',flush=True)
+    return dimensions
+
+
+def adaptive_webm(folder, dimensions):
+    # Keep every keyframe and packet. One video element, no source reload.
+    playlist = folder/'changes.txt'
+    playlist.write_text(''.join(f'file vp9-{i}.webm\n' for i in range(len(dimensions))))
+    clip = folder/'vp9-adaptive.webm'
+    subprocess.run(['ffmpeg','-nostdin','-v','error','-y','-f','concat','-i',playlist,
+                    '-c','copy',clip],cwd=folder,check=True,timeout=60)
+    return clip
 
 
 if __name__ == '__main__':
@@ -285,7 +304,11 @@ if __name__ == '__main__':
                         help="Comparar tempo de CPU na transferência VP9 em Linux")
     parser.add_argument("--surfaces", action="store_true",
                         help="Apresentar superfícies FFmpeg pela fila Vulkan em Linux")
+    parser.add_argument("--webrender", action="store_true",
+                        help="Comparar exportação direta e cópia DRM no Firefox Linux com Weston")
     args = parser.parse_args()
+    if args.webrender and not args.firefox:
+        parser.error("--webrender requer --firefox")
     if args.ffvpx and not args.firefox:
         parser.error("--ffvpx requer --firefox")
     import radeon_lab
@@ -303,6 +326,7 @@ if __name__ == '__main__':
         if args.surfaces:
             vk.stage(folder/'src', cache, radeon_lab.fetch)
             build_surface(folder)
+        original = args.firefox
         if args.ffvpx:
             binary = Path(args.firefox).resolve(strict=True)
             if not (binary.parent/'libxul.so').is_file() or not (binary.parent/ffvpx.LIB).is_file():
@@ -321,4 +345,10 @@ if __name__ == '__main__':
                     measure_transfer(folder)
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):
                 firefox_playback.run(args.firefox, folder/'codec', file)
-        adaptive_vp9(folder,args.surfaces)
+            if args.webrender and file.stem != 'av1':
+                import webrender
+                webrender.compare(firefox_playback.run, original, folder/'codec', file)
+        dimensions = adaptive_vp9(folder,args.surfaces)
+        if args.webrender:
+            webrender.compare(firefox_playback.run, original, folder/'codec',
+                              adaptive_webm(folder, dimensions), dimensions)

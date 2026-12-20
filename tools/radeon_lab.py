@@ -13,9 +13,9 @@ import time
 import zipfile
 
 if __package__:
-    from . import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
+    from . import browser, check_compositor, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
 else:
-    import browser, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
+    import browser, check_compositor, check_controller, media, probook, verify, vulkan_video, radv, firefox_codec, ffvpx
 
 
 def sources(lock):
@@ -286,6 +286,7 @@ def run(check_only=False):
         kit = work/'kit'
         prepare(lock, kit)
         vulkan_video.stage(work/'video', cache, fetch)
+        check_compositor.stage(work/'video', fetch)
         inputs.extend((kit, work/'video'))
         for prefix in ('tools','reader','gpu','teclado'):
             inputs.extend(artifacts.glob(f'probook_{prefix}-*.hpkg'))

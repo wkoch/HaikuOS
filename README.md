@@ -2,11 +2,11 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C, um teclado virtual PT-BR, o Firefox nativo e uma sonda PCI de vídeo.
 
-**Versão 0.22.0 em testes.** O ProBook já iniciou em Full HD a 60 Hz pelo framebuffer. O teclado ABNT2, o Wi-Fi e a saída de som funcionaram em testes anteriores. A tela tátil e o touchpad responderam com falhas. A voz no microfone e o pareamento Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
+**Versão 0.23.0 em testes.** O ProBook já iniciou em Full HD a 60 Hz pelo framebuffer. O teclado ABNT2, o Wi-Fi e a saída de som funcionaram em testes anteriores. A tela tátil e o touchpad responderam com falhas. A voz no microfone e o pareamento Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
 
-A versão 0.22.0 inclui uma [correção para toques sucessivos](docs/hardware.md#troca-de-contato-em-0220) e uma [ponte de vídeo Vulkan](docs/graficos.md#apresentação-em-0220). Os [resultados por ambiente](docs/validacao.md#resultados-de-0220) separam os testes do Firefox, do apresentador independente e da máquina virtual.
+A versão 0.23.0 inclui uma [mudança na espera do driver ELAN](docs/hardware.md#espera-do-elan-em-0230) e testes de [exportação de vídeo até o WebRender](docs/graficos.md#gecko-e-webrender-em-0230). Os [resultados por ambiente](docs/validacao.md#resultados-de-0230) distinguem o Firefox em Linux, o porte para Haiku e o apresentador independente.
 
-## Navegação na versão 0.22.0
+## Navegação na versão 0.23.0
 
 Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O seletor na barra de leitura troca o tema sem baixar o documento de novo. Clique em **Salvar tema** para usar a escolha nas próximas visitas ou **Sempre original aqui** para abrir o site completo por padrão. Em textos com pelo menos três subtítulos de segundo nível, use **Seções** para ir direto ao trecho desejado. O Firefox conserva a frequência de animação padrão.
 
@@ -16,13 +16,13 @@ O driver experimental consulta a [capacidade de vídeo](docs/graficos.md#capacid
 
 Uma [terceira imagem isolada](docs/graficos.md#laboratório-radeon) usa o Haiku hrev60317 e um porte experimental de AMDGPU. A compilação padrão continua na beta 6. O laboratório testa cópias Full HD e inclui o RADV recompilado para [Vulkan Video](docs/graficos.md#vulkan-video-na-versão-0180). O [apresentador independente](video/README.md#superfícies-do-ffmpeg) usa as bibliotecas privadas do Firefox para compor H.264, HEVC e VP9 diretamente na imagem de apresentação. A janela de uma página do navegador ainda segue outro caminho.
 
-O [Firefox do laboratório](docs/graficos.md#vp9-e-memória-compartilhada-na-versão-0200) encaminha esses formatos ao FFmpeg privado. Em Linux, o Firefox usou uma Radeon Navi 48 em 1080p60 para decodificar vídeo e separar os planos de cor. Restou uma cópia para a memória compartilhada do navegador. A VM do Haiku verifica o caminho por CPU. **A Renoir do ProBook segue sem confirmação física.** Esta imagem não é indicada para instalação no SSD.
+O [Firefox do laboratório](docs/graficos.md#vp9-e-memória-compartilhada-na-versão-0200) encaminha esses formatos ao FFmpeg privado. Em Linux, o Firefox 162 na Radeon Navi 48 exportou vídeo Full HD para o compositor via DMA-BUF sem a cópia intermediária. Essa rota depende do suporte gráfico do Gecko em Linux. No Haiku, a entrega de vídeo à página ainda passa pela memória do navegador. A VM do Haiku verifica o caminho por CPU. **A Renoir do ProBook segue sem confirmação física.** Esta imagem não é indicada para instalação no SSD.
 
 ## Primeiro teste
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.22.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.23.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 

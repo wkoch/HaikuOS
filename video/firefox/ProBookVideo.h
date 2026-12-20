@@ -152,7 +152,10 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
 
 static int pb_receive(AVCodecContext *c, AVFrame *frame)
 {
-    const int accelerated = frame->format == AV_PIX_FMT_VULKAN && c->get_format == pb_choose;
+    // Gecko's Vulkan decoder owns its device and its frame allocator. Leave
+    // this surface intact for CreateImageVulkan and the compositor.
+    const int native = frame->format == AV_PIX_FMT_VULKAN && c->get_format != pb_choose;
+    const int accelerated = frame->format == AV_PIX_FMT_VULKAN && !native;
     if (accelerated) {
         AVFrame *host = av_frame_alloc();
         int ret = host ? pb_download(c, host, frame) : AVERROR(ENOMEM);
@@ -171,7 +174,7 @@ static int pb_receive(AVCodecContext *c, AVFrame *frame)
     }
     if (pb_codec(c->codec_id) && pb_switch("PROBOOK_VIDEO_TRACE"))
         fprintf(stderr, "probook_ffmpeg %s %s %dx%d %s\n", avcodec_get_name(c->codec_id),
-                accelerated ? "vulkan" : "software", frame->width, frame->height,
+                native ? "gecko" : accelerated ? "vulkan" : "software", frame->width, frame->height,
                 av_get_pix_fmt_name(frame->format));
     return 0;
 }

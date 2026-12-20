@@ -148,3 +148,53 @@ class VulkanVideo(unittest.TestCase):
         for bad in ('', trace.replace('vp9','h264'), trace.replace('vulkan','software')):
             with self.assertRaises(ValueError):
                 validate(quality,bad,'vp9')
+
+    def test_native_gecko(self):
+        from tools.firefox_playback import validate
+        quality = dict(width=1920, height=1080, ms=5000, total=300, dropped=1, bright=True, dark=True)
+        trace = 'probook_ffmpeg vp9 gecko 1920x1080 vulkan\n'*300
+        self.assertEqual(validate(quality, trace, 'vp9', True), 1)
+        for bad in (trace.replace('gecko 1920x1080 vulkan', 'vulkan 1920x1080 yuv420p', 1),
+                    trace.replace('vp9', 'h264', 1), trace.split('\n', 1)[1]):
+            with self.assertRaises(ValueError):
+                validate(quality, bad, 'vp9', True)
+
+    def test_webrender_surface_lifetime(self):
+        from tools.webrender import verify
+        trace = 'Vulkan FFmpeg init successful\n'
+        for i in range(300):
+            uid = i % 5
+            trace += (
+                '[VULKAN] DRM descriptor: nb_objects=1, nb_layers=2, direct export\n'
+                f'[RDD 42: #1]: D/Dmabuf [abc]: DMABufSurfaceYUV::UpdateYUVData() UID {uid} copy 0\n'
+                f'[RDD 42: #1]: D/Dmabuf [abc]: DMABufSurfaceYUV::Serialize() UID {uid}\n'
+                f'[Parent 33: Compositor]: D/Dmabuf [def]: DMABufSurfaceYUV::ImportSurfaceDescriptor() UID {uid}\n')
+            if i > 1:
+                for plane in (0, 1):
+                    trace += (f'[Parent 33: Renderer]: D/Dmabuf [def]: DMABufSurfaceYUV::CreateTexture() '
+                              f'UID {uid} plane {plane}\n')
+        self.assertEqual(verify(trace, True), 298)
+        control = trace.replace('direct export', 'copy')
+        self.assertEqual(verify(control, False), 298)
+        for bad in (control, trace.replace('copy 0', 'copy 1', 1),
+                    trace.replace('nb_layers=2', 'nb_layers=1', 1),
+                    trace.replace('Serialize() UID 3', 'Serialize() UID 4', 1),
+                    trace.replace('plane 0', 'plane 1', 1),
+                    trace.replace('UID 2 plane', 'UID 9 plane', 2),
+                    trace + 'probook_transfer staged\n', trace + 'shmem image=0x55\n',
+                    trace + 'DMA_BUF_IOCTL_IMPORT_SYNC_FILE failed\n'):
+            with self.assertRaises(ValueError):
+                verify(bad, True)
+
+    def test_gecko_adaptive_resolution(self):
+        from tools.firefox_playback import validate
+        sizes = ['640x360', '1280x720', '640x360']
+        quality = dict(width=640, height=360, ms=3000, total=90, dropped=1,
+                       bright=True, dark=True, sizes=sizes)
+        trace = ''.join(f'probook_ffmpeg vp9 gecko {size} vulkan\n'*30 for size in sizes)
+        self.assertEqual(validate(quality, trace, 'vp9', True, sizes), 1)
+        for report, log in ((dict(quality, sizes=sizes[:1]), trace),
+                            (quality, trace.replace('1280x720', '640x360', 1)),
+                            (dict(quality, ms=2990), trace), (dict(quality, total=89), trace)):
+            with self.assertRaises(ValueError):
+                validate(report, log, 'vp9', True, sizes)

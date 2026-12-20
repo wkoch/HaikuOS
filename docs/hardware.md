@@ -187,3 +187,9 @@ No [simulador](../tests/pch_sim.cpp), uma sequência de 64 bytes com todas as in
 Quando o primeiro dedo de um arrasto sai da tela, o driver continua ignorando o segundo dedo já apoiado. Antes, se a retirada desse segundo dedo e a chegada de um terceiro viessem no mesmo quadro HID, o terceiro toque também era ignorado até a tela ficar vazia. O [driver](../native/ProBookContacts.h) agora guarda o identificador do segundo dedo. Aceita o novo toque ao receber a retirada explícita do anterior e uma única nova posição válida com outro identificador.
 
 O [ensaio](../tests/hid_sim.cpp) cobre as duas ordens de chegada nos descritores paralelos e híbridos, mantém o bloqueio do dedo apoiado e confere que o novo contato gera um clique. O ajuste se aplica à tela. As pausas do touchpad e a resposta dos botões mecânicos no equipamento continuam em investigação.
+
+## Espera do ELAN em 0.23.0
+
+Quando duas rotinas disputavam o mesmo relatório HID, a segunda podia dormir 3 ms mesmo que a primeira terminasse logo em seguida. O [patch](../patches/0010-elan-wakeup.patch) registra a espera antes de verificar o bloqueio, avisa quem aguarda ao liberar o relatório e desconta do prazo o tempo já gasto na transação I²C. Uma transação síncrona iniciada pode exceder o prazo. Nesse caso a rotina evita acrescentar outra espera.
+
+No [simulador](../tests/wait_sim.cpp), a liberação injetada aos 80 µs acordou a rotina nesse instante. Em oito segundos ociosos, foram mantidas as 889 leituras e 889 esperas. O ensaio cobre a disputa pelo relatório, sem determinar a causa das pausas de aproximadamente um segundo no touchpad físico.

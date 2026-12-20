@@ -161,9 +161,27 @@ Na memória compartilhada, outra rodada marcou 135 ms e 136 ms. Essa variação 
 
 Os [comandos reproduzíveis](../video/README.md#superfícies-do-ffmpeg) separam a apresentação, a transferência e o navegador. Não houve medição de bateria, temperatura ou uso diário no ProBook nesta versão.
 
+## Resultados de 0.23.0
+
+**Firefox 162 em Linux com Radeon Navi 48.** Em uma rodada de cinco segundos por clipe a 1080p60, os dois modos importaram todos os descritores no compositor. A página conferiu a mesma assinatura da amostra final em cada par. Os números de descartes são de uma execução e variam conforme o agendamento. Não representam a taxa de atualização do painel.
+
+| Formato | Importações diretas | Pares de texturas observados na rota direta | Descartes com cópia na GPU | Descartes com exportação direta |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 | 300 | 293 | 11 | 6 |
+| HEVC | 300 | 298 | 3 | 1 |
+| VP9 | 300 | 299 | 8 | 0 |
+
+A rota de compatibilidade, executada separadamente sem o compositor Wayland, usou o intermediário de memória compartilhada nos 900 quadros. Em outro ensaio, o Gecko importou diretamente 180 quadros VP9 em seis trechos consecutivos no mesmo vídeo. A página observou 640 × 360, 1280 × 720, 640 × 360, 854 × 480, 426 × 240 e 640 × 360 nessa ordem.
+
+**Apresentador independente.** Na mesma Radeon, dois dispositivos Vulkan compartilharam as superfícies de 900 quadros Full HD e 180 quadros com trocas de resolução. Em uma execução separada com leitura explícita, as assinaturas dos pixels visíveis após a importação e os tempos coincidiram com a decodificação por software. A verificação foi repetida com a camada de validação Vulkan e a verificação de sincronização.
+
+**Janela do Firefox 161.** A classe de desenho do porte com o patch processou 300 quadros Full HD sem cópia entre bitmaps no teste instrumentado em Linux. Na VM do Haiku, o mesmo código atualizou 64 quadros de 320 × 180 em uma BView fora da tela. O teste leu os pixels dos cantos e do centro e conferiu o redesenho adiado. A VM usa BBitmap, BView e app_server reais. Os objetos do Gecko e a trava da janela são simulados. Ainda falta compilar o navegador inteiro com essa mudança.
+
+**Imagens do Haiku.** As duas imagens beta 6 iniciaram por USB e NVMe em QEMU. O áudio sintético passou em 39 janelas. O simulador HID passou nas 1.024 sequências de nove toques e na [disputa por relatórios](hardware.md#espera-do-elan-em-0230). Na imagem hrev60317, o apresentador sinalizou a ausência da GPU nos seis casos de um e dois dispositivos. O Firefox reproduziu os cinco formatos por software e concluiu a verificação WebGL. A bateria, a temperatura e a fluidez na Renoir permanecem sem medição.
+
 ## Quando migrar para o SSD
 
-**A versão 0.22.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.23.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

@@ -29,6 +29,8 @@ def check(kit, sanitize=False):
             source = (kit / path).read_text()
             start = source.index('status_t\n' + method + '(')
             end = source.index('\n}', start) + 2
+            if name == 'wait':
+                end = source.index('\n}', source.index('void\nHIDReport::DoneProcessing(', end)) + 2
             (tmp / f'{name}.inc').write_text(source[start:end])
         subprocess.run(['g++', *flags, '-std=c++17', '-Wall', '-Werror', '-I', tmp, '-I', kit,
                         ROOT / 'tests/wait_sim.cpp', '-o', tmp / 'wait'], check=True)

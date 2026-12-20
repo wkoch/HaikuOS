@@ -1,7 +1,102 @@
-diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer.cpp
 --- a/widget/haiku/HaikuWindowBuffer.cpp
 +++ b/widget/haiku/HaikuWindowBuffer.cpp
-@@ -99,78 +99,76 @@
+@@ -14,20 +14,20 @@
+ namespace mozilla::widget {
+
+ HaikuWindowBuffer::HaikuWindowBuffer()
+-    : mRenderingLock("HaikuWindowBuffer::mRenderingLock"),
+-      mBackBitmap(nullptr),
+-      mFrontBitmap(nullptr) {}
++    : mRenderingLock("HaikuWindowBuffer::mRenderingLock") {}
+
+ HaikuWindowBuffer::~HaikuWindowBuffer() {
+-  Destroy();
++  delete mBitmap;
+ }
+
+ void HaikuWindowBuffer::Destroy() {
+   MutexAutoLock lock(mRenderingLock);
+-  delete mBackBitmap;
+-  mBackBitmap = nullptr;
+-  delete mFrontBitmap;
+-  mFrontBitmap = nullptr;
++  mDestroyed = true;
++  // A mapped draw target still borrows the pixel storage until End.
++  if (!mDrawing) {
++    delete mBitmap;
++    mBitmap = nullptr;
++  }
+ }
+
+ already_AddRefed<DrawTarget> HaikuWindowBuffer::StartRemoteDrawingInRegion(
+@@ -38,34 +38,35 @@
+   int32_t width = aClientSize.width;
+   int32_t height = aClientSize.height;
+
+-  if (width <= 0 || height <= 0) {
++  if (mDestroyed || mDrawing || width <= 0 || height <= 0) {
+     return nullptr;
+   }
+
+-  if (!mBackBitmap ||
+-      int32_t(mBackBitmap->Bounds().Width()) + 1 != width ||
+-      int32_t(mBackBitmap->Bounds().Height()) + 1 != height) {
++  if (!mBitmap ||
++      int32_t(mBitmap->Bounds().Width()) + 1 != width ||
++      int32_t(mBitmap->Bounds().Height()) + 1 != height) {
+
+-    BBitmap* oldBitmap = mBackBitmap;
+-    mBackBitmap = new BBitmap(BRect(0, 0, width - 1, height - 1), 0, B_RGBA32);
++    BBitmap* next = new BBitmap(BRect(0, 0, width - 1, height - 1), 0, B_RGBA32);
+
+-    if (!mBackBitmap || mBackBitmap->InitCheck() != B_OK || !mBackBitmap->Bits()) {
+-      delete mBackBitmap;
+-      mBackBitmap = nullptr;
+-      delete oldBitmap;
++    if (!next || next->InitCheck() != B_OK || !next->Bits()) {
++      delete next;
+       return nullptr;
+     }
+
++    BBitmap* oldBitmap = mBitmap;
++    mBitmap = next;
++    mFullRedraw = true;
++
+     uint32_t bgPixel = GetHaikuPanelColorPixel();
+-    uint8_t* dstBits = static_cast<uint8_t*>(mBackBitmap->Bits());
+-    int32_t dstStride = mBackBitmap->BytesPerRow();
++    uint8_t* dstBits = static_cast<uint8_t*>(mBitmap->Bits());
++    int32_t dstStride = mBitmap->BytesPerRow();
+
+     for (int32_t y = 0; y < height; ++y) {
+       uint32_t* row = reinterpret_cast<uint32_t*>(dstBits + y * dstStride);
+       std::fill_n(row, width, bgPixel);
+     }
+
+-    BBitmap* srcBitmap = mFrontBitmap ? mFrontBitmap : oldBitmap;
++    BBitmap* srcBitmap = oldBitmap;
+     if (srcBitmap && srcBitmap->IsValid() && srcBitmap->Bits()) {
+       int32_t srcWidth = int32_t(srcBitmap->Bounds().Width()) + 1;
+       int32_t srcHeight = int32_t(srcBitmap->Bounds().Height()) + 1;
+@@ -85,12 +86,14 @@
+   }
+
+   IntSize size(width, height);
+-  return Factory::CreateDrawTargetForData(
++  RefPtr<DrawTarget> dt = Factory::CreateDrawTargetForData(
+       BackendType::SKIA,
+-      static_cast<uint8_t*>(mBackBitmap->Bits()),
++      static_cast<uint8_t*>(mBitmap->Bits()),
+       size,
+-      mBackBitmap->BytesPerRow(),
++      mBitmap->BytesPerRow(),
+       SurfaceFormat::B8G8R8A8);
++  mDrawing = !!dt;
++  return dt.forget();
+ }
+
+ void HaikuWindowBuffer::EndRemoteDrawingInRegion(
+@@ -99,93 +102,79 @@
      HaikuView* aView,
      DrawTarget* aDrawTarget,
      const LayoutDeviceIntRegion& aInvalidRegion) {
@@ -12,7 +107,12 @@ diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer
 +  LayoutDeviceIntRegion damage(aInvalidRegion);
    {
      MutexAutoLock lock(mRenderingLock);
-     if (!mBackBitmap) {
+-    if (!mBackBitmap) {
++    if (!mDrawing) {
++      return;
++    }
++    mDrawing = false;
++    if (mDestroyed) {
        return;
      }
 
@@ -24,19 +124,14 @@ diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer
 -      mFrontBitmap = new BBitmap(mBackBitmap->Bounds(), 0, B_RGBA32);
 -      if (mFrontBitmap && mFrontBitmap->IsValid()) {
 -        memcpy(mFrontBitmap->Bits(), mBackBitmap->Bits(), mBackBitmap->BitsLength());
-+    const BRect bounds = mBackBitmap->Bounds();
+-      }
+-      dirtyRect = LayoutDeviceIntRect(0, 0, curWidth, curHeight);
++    const BRect bounds = mBitmap->Bounds();
 +    const LayoutDeviceIntRect client(0, 0, int32_t(bounds.Width()) + 1,
 +                                     int32_t(bounds.Height()) + 1);
-+    if (!mFrontBitmap || mFrontBitmap->Bounds() != bounds) {
-+      BBitmap* next = new BBitmap(bounds, 0, B_RGBA32);
-+      if (!next || !next->IsValid() || !next->Bits()) {
-+        delete next;
-+        return;
-       }
--      dirtyRect = LayoutDeviceIntRect(0, 0, curWidth, curHeight);
-+      delete mFrontBitmap;
-+      mFrontBitmap = next;
++    if (mFullRedraw) {
 +      damage = LayoutDeviceIntRegion(client);
++      mFullRedraw = false;
      } else {
 -      dirtyRect = aInvalidRegion.GetBounds();
 -      BRect bounds = mBackBitmap->Bounds();
@@ -52,37 +147,17 @@ diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer
 -        uint8_t* dst = static_cast<uint8_t*>(mFrontBitmap->Bits());
 -        uint8_t* src = static_cast<uint8_t*>(mBackBitmap->Bits());
 -        int32_t stride = mBackBitmap->BytesPerRow();
-+      damage.AndWith(client);
-+    }
-+    if (damage.IsEmpty()) {
-+      return;
-+    }
-
+-
 -        for (int32_t y = startY; y < endY; ++y) {
 -          memcpy(dst + y * stride + startX * 4,
 -                 src + y * stride + startX * 4,
 -                 copyWidth * 4);
 -        }
-+    // Preserve SWGL's persistent back buffer. Only publish changed pixels,
-+    // even if separate changes span the entire window.
-+    auto* dst = static_cast<uint8_t*>(mFrontBitmap->Bits());
-+    const auto* src = static_cast<const uint8_t*>(mBackBitmap->Bits());
-+    const size_t srcStride = mBackBitmap->BytesPerRow();
-+    const size_t dstStride = mFrontBitmap->BytesPerRow();
-+    for (auto it = damage.RectIter(); !it.Done(); it.Next()) {
-+      const auto& r = it.Get();
-+      const size_t bytes = size_t(r.width) * 4;
-+      if (bytes == srcStride && bytes == dstStride) {
-+        memcpy(dst + r.y * dstStride, src + r.y * srcStride, bytes * r.height);
-+        continue;
-+      }
-+      const size_t offset = size_t(r.x) * 4;
-+      for (int32_t y = r.y; y < r.YMost(); ++y) {
-+        memcpy(dst + y * dstStride + offset, src + y * srcStride + offset, bytes);
-       }
+-      }
++      damage.AndWith(client);
      }
-   }
-
+-  }
+-
 -  if (dirtyRect.IsEmpty()) {
 -    return;
 -  }
@@ -99,29 +174,38 @@ diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer
 -          if (srcRect.IsValid()) {
 -            aView->DrawBitmap(mFrontBitmap, srcRect, srcRect);
 -            aView->Sync();
+-          }
+-        }
+-      }
+-      aWindow->Unlock();
++    if (damage.IsEmpty()) {
+       return;
+     }
+   }
+
 +  // Never acquire the window lock while holding the rendering lock.
 +  if (aWindow && aView && aWindow->LockWithTimeout(15000) == B_OK) {
 +    {
 +      MutexAutoLock lock(mRenderingLock);
-+      if (mFrontBitmap && mFrontBitmap->IsValid()) {
-+        const BRect bounds = mFrontBitmap->Bounds();
++      if (mDrawing) {
++        mFullRedraw = true;
++      } else if (!mDestroyed && mBitmap && mBitmap->IsValid()) {
++        const BRect bounds = mBitmap->Bounds();
 +        for (auto it = damage.RectIter(); !it.Done(); it.Next()) {
 +          const auto& r = it.Get();
 +          BRect area = BRect(r.x, r.y, r.XMost() - 1, r.YMost() - 1) & bounds;
 +          if (area.IsValid()) {
-+            aView->DrawBitmapAsync(mFrontBitmap, area, area);
-           }
-         }
-+        // Wait once before the next frame can modify the front bitmap.
++            aView->DrawBitmapAsync(mBitmap, area, area);
++          }
++        }
++        // Wait once before the next frame can reuse the pixels.
 +        aView->Sync();
-       }
--      aWindow->Unlock();
--      return;
-     }
++      }
++    }
 +    aWindow->Unlock();
 +    return;
-   }
-
++  }
++
    if (aGeckoWindow) {
 -    aGeckoWindow->Invalidate(dirtyRect);
 +    aGeckoWindow->Invalidate(damage.GetBounds());
@@ -129,3 +213,45 @@ diff --git a/widget/haiku/HaikuWindowBuffer.cpp b/widget/haiku/HaikuWindowBuffer
  }
 
  void HaikuWindowBuffer::DrawToView(BView* aView, BRect aRect) {
+   MutexAutoLock lock(mRenderingLock);
+-  if (!aView) {
++  if (mDestroyed || !aView) {
++    return;
++  }
++  // The looper can expose a window while SWGL writes without holding
++  // mRenderingLock. Defer that repaint instead of reading a partial frame.
++  if (mDrawing) {
++    mFullRedraw = true;
+     return;
+   }
+
+   rgb_color bgColor = ui_color(B_PANEL_BACKGROUND_COLOR);
+
+-  if (mFrontBitmap && mFrontBitmap->IsValid()) {
+-    BRect bmpBounds = mFrontBitmap->Bounds();
++  if (mBitmap && mBitmap->IsValid()) {
++    BRect bmpBounds = mBitmap->Bounds();
+     BRect srcRect = aRect & bmpBounds;
+     if (srcRect.IsValid()) {
+-      aView->DrawBitmap(mFrontBitmap, srcRect, srcRect);
++      aView->DrawBitmapAsync(mBitmap, srcRect, srcRect);
++      aView->Sync();
+     }
+   } else {
+     aView->SetHighColor(bgColor);
+--- a/widget/haiku/HaikuWindowBuffer.h
++++ b/widget/haiku/HaikuWindowBuffer.h
+@@ -41,8 +41,11 @@
+
+  private:
+   mozilla::Mutex mRenderingLock;
+-  BBitmap* mBackBitmap;
+-  BBitmap* mFrontBitmap;
++  // Protected by mRenderingLock. SWGL owns the pixels between Start and End.
++  BBitmap* mBitmap = nullptr;
++  bool mDrawing = false;
++  bool mFullRedraw = false;
++  bool mDestroyed = false;
+ };
+
+ }  // namespace mozilla::widget

@@ -1,10 +1,10 @@
 --- a/libavutil/hwcontext_vulkan.c
 +++ b/libavutil/hwcontext_vulkan.c
-@@ -188,6 +188,11 @@
+@@ -207,6 +207,11 @@
 
      /* Temporary buffer pools */
-     AVBufferPool *tmp;
-+    AVBufferPool *pb_stage;
+     AVRefStructPool *tmp;
++    AVRefStructPool *pb_stage;
 +    unsigned pb_retry;
 +    VkDescriptorSetLayout pb_set;
 +    VkPipelineLayout pb_layout;
@@ -12,11 +12,79 @@
 
      /* Modifier info list to free at uninit */
      VkImageDrmFormatModifierListCreateInfoEXT *modifier_info;
-@@ -2940,6 +2945,13 @@
+@@ -220,6 +225,8 @@
+
+ typedef struct AVVkFrameInternal {
+     pthread_mutex_t update_mutex;
++    uint32_t pb_memory_type;
++    uint32_t pb_dedicated, pb_export;
+
+     /* Binary semaphore for SYNC_FD export at DRM map time. Created once lazily,
+      * re-signaled each time via a submit in vulkan_map_to_drm. */
+@@ -2248,9 +2255,13 @@
+             return AVERROR_EXTERNAL;
+         }
+
++#ifndef __HAIKU__
+         dev_select.drm_major = major(drm_node_info.st_dev);
+         dev_select.drm_minor = minor(drm_node_info.st_dev);
+         dev_select.has_drm   = 1;
++#endif
++        /* On Haiku, use the PCI identity from libdrm. st_dev identifies
++         * the filesystem, not a Linux major/minor device number. */
+
+         err = drmGetDevice(src_hwctx->fd, &drm_dev_info);
+         if (err) {
+@@ -2347,7 +2358,7 @@
+
+ static int alloc_mem(AVHWDeviceContext *ctx, VkMemoryRequirements *req,
+                      VkMemoryPropertyFlagBits req_flags, const void *alloc_extension,
+-                     VkMemoryPropertyFlagBits *mem_flags, VkDeviceMemory *mem)
++                     VkMemoryPropertyFlagBits *mem_flags, VkDeviceMemory *mem, uint32_t *type_index)
+ {
+     VkResult ret;
+     int index = -1;
+@@ -2389,6 +2400,8 @@
+     }
+
+     alloc_info.memoryTypeIndex = index;
++    if (type_index)
++        *type_index = index;
+
+     ret = vk->AllocateMemory(dev_hwctx->act_dev, &alloc_info,
+                              dev_hwctx->alloc, mem);
+@@ -2560,9 +2573,10 @@
+                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT :
+                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                              use_ded_mem ? &ded_alloc : (void *)ded_alloc.pNext,
+-                             &f->flags, &f->mem[img_cnt])))
++                             &f->flags, &f->mem[img_cnt], &f->internal->pb_memory_type)))
+             return err;
+
++        f->internal->pb_dedicated = use_ded_mem;
+         f->size[img_cnt] = req.memoryRequirements.size;
+         bind_info[img_cnt].sType  = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO;
+         bind_info[img_cnt].image  = f->img[img_cnt];
+@@ -2691,5 +2705,3 @@
+     /* Drops the stack-based frame above from the dependency list */
+-    ff_vk_exec_wait(&p->vkctx, exec);
+-
+-    return 0;
++    return ff_vk_exec_wait(&p->vkctx, exec);
+ }
+@@ -3019,6 +3033,7 @@
+     if (err)
+         goto fail;
+
++    f->internal->pb_export = (e & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT) ? eiinfo.handleTypes : 0;
+     if ( (hwctx->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) &&
+         !(hwctx->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR))
+         err = prepare_frame(hwfc, &fp->compute_exec, f, PREP_MODE_DECODING_DPB);
+@@ -3072,6 +3087,13 @@
      ff_vk_exec_pool_free(&p->vkctx, &fp->download_exec);
 
-     av_buffer_pool_uninit(&fp->tmp);
-+    av_buffer_pool_uninit(&fp->pb_stage);
+     av_refstruct_pool_uninit(&fp->tmp);
++    av_refstruct_pool_uninit(&fp->pb_stage);
 +    if (fp->pb_pipeline)
 +        p->vkctx.vkfn.DestroyPipeline(p->p.act_dev, fp->pb_pipeline, p->p.alloc);
 +    if (fp->pb_layout)
@@ -25,8 +93,46 @@
 +        p->vkctx.vkfn.DestroyDescriptorSetLayout(p->p.act_dev, fp->pb_set, p->p.alloc);
  }
 
- static int vulkan_frames_init(AVHWFramesContext *hwfc)
-@@ -4954,10 +4966,15 @@
+ /* Probes whether the host transfer usage bit is actually usable in combination
+@@ -3803,7 +3825,7 @@
+                         (ded_req.prefersDedicatedAllocation ||
+                          ded_req.requiresDedicatedAllocation) ?
+                             &ded_alloc : ded_alloc.pNext,
+-                        &f->flags, &f->mem[i]);
++                        &f->flags, &f->mem[i], NULL);
+         if (err) {
+             close(idesc.fd);
+             goto fail;
+@@ -4570,7 +4592,10 @@
+             .pSemaphores    = f->sem,
+             .pValues        = f->sem_value,
+         };
+-        vk->WaitSemaphores(hwctx->act_dev, &wait_info, UINT64_MAX);
++        if (vk->WaitSemaphores(hwctx->act_dev, &wait_info, UINT64_MAX) != VK_SUCCESS) {
++            err = AVERROR_EXTERNAL;
++            goto end;
++        }
+     }
+
+     err = ff_hwframe_map_create(src->hw_frames_ctx, dst, src, &vulkan_unmap_to_drm, drm_desc);
+@@ -4715,12 +4740,16 @@
+ #endif
+ #endif
+
++#include "ProBookExternal.h"
++
+ static int vulkan_map_from(AVHWFramesContext *hwfc, AVFrame *dst,
+                            const AVFrame *src, int flags)
+ {
+     av_unused VulkanDevicePriv *p = hwfc->device_ctx->hwctx;
+
+     switch (dst->format) {
++    case AV_PIX_FMT_VULKAN:
++        return pb_external(hwfc, dst, src, flags);
+ #if CONFIG_LIBDRM
+     case AV_PIX_FMT_DRM_PRIME:
+         if (p->vkctx.extensions & FF_VK_EXT_DRM_MODIFIER_FLAGS)
+@@ -5322,10 +5351,15 @@
  }
  #endif
 
@@ -73,3 +179,31 @@
              ap->vp9_pic_info.referenceNameSlotIndices[i] = -1;
          else
              ap->vp9_pic_info.referenceNameSlotIndices[i] = hp->frame_id;
+--- a/libavutil/vulkan.c
++++ b/libavutil/vulkan.c
+@@ -647,5 +647,5 @@
+ }
+
+-void ff_vk_exec_wait(FFVulkanContext *s, FFVkExecContext *e)
++int ff_vk_exec_wait(FFVulkanContext *s, FFVkExecContext *e)
+ {
+     FFVulkanFunctions *vk = &s->vkfn;
+@@ -657,7 +657,8 @@
+     };
+     pthread_mutex_lock(&e->lock);
+-    vk->WaitSemaphores(s->hwctx->act_dev, &sem_wait_info, UINT64_MAX);
++    VkResult result = vk->WaitSemaphores(s->hwctx->act_dev, &sem_wait_info, UINT64_MAX);
+     exec_discard_deps(s, e);
+     pthread_mutex_unlock(&e->lock);
++    return result == VK_SUCCESS ? 0 : AVERROR_EXTERNAL;
+ }
+
+--- a/libavutil/vulkan.h
++++ b/libavutil/vulkan.h
+@@ -500,5 +500,5 @@
+ int ff_vk_exec_start(FFVulkanContext *s, FFVkExecContext *e);
+ int ff_vk_exec_submit(FFVulkanContext *s, FFVkExecContext *e);
+-void ff_vk_exec_wait(FFVulkanContext *s, FFVkExecContext *e);
++int ff_vk_exec_wait(FFVulkanContext *s, FFVkExecContext *e);
+
+ /**

@@ -5,6 +5,7 @@
 #include "../Decode.cpp"
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/md5.h>
 #include <libavutil/hwcontext_vulkan.h>
 }
 
@@ -120,7 +121,77 @@ AVPixelFormat hardware(AVCodecContext*, const AVPixelFormat* formats)
     return AV_PIX_FMT_NONE;
 }
 
-void Play(const char* name)
+// Only the private libavutil implements this direct, read-only mapping.
+// Keep the producer frame alive and inaccessible until the consumer fence.
+struct SharedFrames {
+    AVBufferRef* device{};
+    AVBufferRef* pool{};
+    AVFrame* view = av_frame_alloc();
+
+    ~SharedFrames()
+    {
+        av_frame_free(&view);
+        av_buffer_unref(&pool);
+        av_buffer_unref(&device);
+    }
+
+    AVFrame& Map(AVFrame& frame)
+    {
+        REQUIRE(frame.format == AV_PIX_FMT_VULKAN && frame.hw_frames_ctx && view);
+        auto* source = reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data);
+        auto* dest = pool ? reinterpret_cast<AVHWFramesContext*>(pool->data) : nullptr;
+        if (!dest || dest->width != source->width || dest->height != source->height) {
+            av_buffer_unref(&pool);
+            pool = av_hwframe_ctx_alloc(device);
+            REQUIRE(pool);
+            dest = reinterpret_cast<AVHWFramesContext*>(pool->data);
+            dest->format = AV_PIX_FMT_VULKAN;
+            dest->sw_format = AV_PIX_FMT_NV12;
+            dest->width = source->width;
+            dest->height = source->height;
+            static_cast<AVVulkanFramesContext*>(dest->hwctx)->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+            REQUIRE(av_hwframe_ctx_init(pool) >= 0);
+        }
+        view->format = AV_PIX_FMT_VULKAN;
+        view->hw_frames_ctx = av_buffer_ref(pool);
+        REQUIRE(view->hw_frames_ctx);
+        int rc = av_hwframe_map(view, &frame, AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT);
+        if (rc < 0) fprintf(stderr, "External mapping failed %d\n", rc);
+        REQUIRE(rc >= 0 && view->data[0] && view->data[0] != frame.data[0]);
+        return *view;
+    }
+};
+
+// Separate correctness run. Never download a texture during presentation.
+void CheckPixels(AVFrame& mapped)
+{
+    AVFrame* pixels = av_frame_alloc();
+    AVMD5* digest = av_md5_alloc();
+    Resources cleanup;
+    cleanup.actions.emplace_back([&]{
+        av_frame_free(&pixels);
+        av_free(digest);
+    });
+    REQUIRE(pixels && digest);
+    pixels->format = AV_PIX_FMT_YUV420P;
+    pixels->width = mapped.width;
+    pixels->height = mapped.height;
+    REQUIRE(av_frame_get_buffer(pixels, 64) >= 0);
+    REQUIRE(av_hwframe_transfer_data(pixels, &mapped, 0) >= 0);
+    av_md5_init(digest);
+    for (int plane = 0; plane < 3; ++plane) {
+        const int rows = plane ? (mapped.height+1)/2 : mapped.height;
+        const int bytes = plane ? (mapped.width+1)/2 : mapped.width;
+        for (int y = 0; y < rows; ++y)
+            av_md5_update(digest, pixels->data[plane] + y*pixels->linesize[plane], bytes);
+    }
+    unsigned char result[16];
+    av_md5_final(digest, result);
+    for (auto b : result) printf("%02x", b);
+    puts("");
+}
+
+void Play(const char* name, bool shared, bool verify)
 {
     const AVCodec* codec = avcodec_find_decoder_by_name(name);
     REQUIRE(codec);
@@ -154,14 +225,33 @@ void Play(const char* name)
     c->thread_count = 1;
     REQUIRE(avcodec_open2(c, codec, nullptr) >= 0);
     auto* hw = reinterpret_cast<AVHWDeviceContext*>(c->hw_device_ctx->data);
+    SharedFrames external;
+    if (shared) {
+        REQUIRE(av_hwdevice_ctx_create(&external.device, AV_HWDEVICE_TYPE_VULKAN, "AMD", opts, 0) >= 0);
+        hw = reinterpret_cast<AVHWDeviceContext*>(external.device->data);
+    }
     SurfaceConsumer consumer;
-    consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
+    if (!verify) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
     unsigned index = 0;
     auto receive = [&] {
         int ret;
         while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
-            consumer.Display(*frame, index++);
-            printf("%lld %dx%d\n", (long long)frame->pts, frame->width, frame->height);
+            auto& inputFrame = shared ? external.Map(*frame) : *frame;
+            if (verify) {
+                printf("%lld %dx%d ", (long long)frame->pts, frame->width, frame->height);
+                CheckPixels(inputFrame);
+            } else {
+                consumer.Display(inputFrame, index);
+            }
+            ++index;
+            if (shared) {
+                av_frame_unref(external.view);
+                // The unmap callback must return ownership before reuse.
+                auto* original = reinterpret_cast<AVVkFrame*>(frame->data[0]);
+                REQUIRE(original->layout[0] == VK_IMAGE_LAYOUT_GENERAL &&
+                    original->queue_family[0] != VK_QUEUE_FAMILY_EXTERNAL);
+            }
+            if (!verify) printf("%lld %dx%d\n", (long long)frame->pts, frame->width, frame->height);
             av_frame_unref(frame);
         }
         return ret;
@@ -183,14 +273,16 @@ void Play(const char* name)
         receive() == AVERROR_EOF && index > 0);
 #ifdef __HAIKU__
     REQUIRE(index == 60);
-    printf("surface_result %s frames=%u fifo=ok readback=0\n", name, index);
+    if (!verify) printf("surface_result %s frames=%u fifo=ok readback=0 shared=%d\n", name, index, shared);
 #endif
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
-    if (argc != 2 || (strcmp(argv[1], "vp9") && strcmp(argv[1], "h264") &&
+    const bool verify = argc == 3 && !strcmp(argv[2], "--verify-shared");
+    const bool shared = verify || (argc == 3 && !strcmp(argv[2], "--shared"));
+    if ((!shared && argc != 2) || (strcmp(argv[1], "vp9") && strcmp(argv[1], "h264") &&
         strcmp(argv[1], "hevc"))) return 2;
 #ifdef __HAIKU__
     BApplication app("application/x-vnd.probook-surface");
@@ -201,7 +293,7 @@ int main(int argc, char** argv)
     }
 #endif
     try {
-        Play(argv[1]);
+        Play(argv[1], shared, verify);
         return 0;
     } catch (int code) {
         return code;

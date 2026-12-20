@@ -1,4 +1,4 @@
-// Compile the actual patched method with instrumented substitutes for the
+// Compile the actual patched class with instrumented substitutes for the
 // platform types. The test measures bytes at memcpy, not estimated GPU traffic.
 #include <algorithm>
 #include <cassert>
@@ -48,6 +48,11 @@ struct LayoutDeviceIntRegion {
     Iterator RectIter() const { return {rects}; }
 };
 
+#ifdef __HAIKU__
+#include <Application.h>
+#include <Bitmap.h>
+#include <View.h>
+#else
 constexpr int B_RGBA32 = 1, B_OK = 0;
 struct BRect {
     int x, y, right, bottom;
@@ -62,18 +67,21 @@ struct BRect {
         return {std::max(x,r.x), std::max(y,r.y), std::min(right,r.right), std::min(bottom,r.bottom)};
     }
 };
+static bool failAllocation;
 struct BBitmap {
     BRect bounds;
     int stride;
     std::vector<uint8_t> bits;
-    BBitmap(BRect r, int pad, int) : bounds(r), stride((r.Width()+1)*4 + pad),
+    BBitmap(BRect r, int, int) : bounds(r), stride(((r.Width()+1)*4 + 15) & ~15),
         bits(stride * (r.Height()+1), 0xcd) {}
+    int InitCheck() const { return failAllocation ? -1 : B_OK; }
     BRect Bounds() const { return bounds; }
     bool IsValid() const { return true; }
     void* Bits() { return bits.data(); }
     int BytesPerRow() const { return stride; }
 };
 
+#endif
 static bool rendering, locked;
 struct MutexAutoLock {
     explicit MutexAutoLock(int) { assert(!rendering); rendering = true; }
@@ -88,26 +96,59 @@ struct HaikuWindow {
     }
     void Unlock() { assert(locked && !rendering); locked = false; }
 };
-struct HaikuView {
+#ifndef __HAIKU__
+using rgb_color = int;
+constexpr int B_PANEL_BACKGROUND_COLOR = 0;
+static int ui_color(int) { return 0; }
+
+struct BView {
+    BBitmap* drawn = nullptr;
+    void SetHighColor(int) {}
+    void FillRect(BRect) {}
     int syncs = 0;
     std::vector<BRect> draws;
-    void DrawBitmapAsync(BBitmap*, BRect from, BRect to) {
+    void DrawBitmapAsync(BBitmap* bitmap, BRect from, BRect to) {
+        drawn = bitmap;
         assert(rendering && locked && !(from != to) && from.IsValid());
         draws.push_back(from);
     }
     void Sync() { assert(rendering && locked); ++syncs; }
 };
+#endif
+static uint32_t GetHaikuPanelColorPixel() { return 0xff111111; }
 struct nsWindow {
     std::vector<Rect> invalid;
     void Invalidate(Rect r) { assert(!rendering && !locked); invalid.push_back(r); }
 };
-struct DrawTarget {};
-struct HaikuWindowBuffer {
-    int mRenderingLock = 0;
-    BBitmap *mFrontBitmap = nullptr, *mBackBitmap = nullptr;
-    ~HaikuWindowBuffer() { delete mFrontBitmap; }
-    void EndRemoteDrawingInRegion(nsWindow*, HaikuWindow*, HaikuView*, DrawTarget*,
-                                  const LayoutDeviceIntRegion&);
+struct HaikuView : BView { using BView::BView; };
+struct LayoutDeviceIntSize { int width, height; };
+struct IntSize { IntSize(int, int) {} };
+enum class BackendType { SKIA };
+enum class SurfaceFormat { B8G8R8A8 };
+namespace mozilla {
+struct Mutex {
+    explicit Mutex(const char*) {}
+    operator int() const { return 0; }
+};
+namespace gfx {
+struct DrawTarget { uint8_t* pixels; int stride; };
+}
+}
+using mozilla::gfx::DrawTarget;
+template<class T> using already_AddRefed = T*;
+template<class T> struct RefPtr {
+    T* target;
+    RefPtr(T* p) : target(p) {}
+    explicit operator bool() const { return target; }
+    T* forget() { return target; }
+};
+static bool failTarget;
+struct Factory {
+    static DrawTarget* CreateDrawTargetForData(BackendType, uint8_t* p, IntSize, int stride, SurfaceFormat) {
+        static DrawTarget dt;
+        dt = {p, stride};
+        return failTarget ? nullptr : &dt;
+    }
 };
 static size_t copied, calls;
 static void copyPixels(void* dst, const void* src, size_t n) {
@@ -117,47 +158,121 @@ static void copyPixels(void* dst, const void* src, size_t n) {
     std::memcpy(dst, src, n);
 }
 #define memcpy copyPixels
-#include "HaikuEnd.inc"
+#include "HaikuWindow.inc"
 #undef memcpy
 
+#ifdef __HAIKU__
+// Exercise the actual app_server bitmap transport in an off-screen BView.
+// The draw target, region, and Gecko/window locking remain test doubles.
+int main() {
+    BApplication app("application/x-vnd.probook-window-test");
+    assert(app.InitCheck() == B_OK);
+    BRect bounds(0,0,319,179);
+    BBitmap screen(bounds, B_BITMAP_ACCEPTS_VIEWS, B_RGBA32);
+    assert(screen.InitCheck() == B_OK && screen.Lock());
+    auto* view = new HaikuView(bounds, "target", B_FOLLOW_NONE, B_WILL_DRAW);
+    screen.AddChild(view);
+    HaikuWindowBuffer buffer;
+    HaikuWindow window;
+    nsWindow gecko;
+    LayoutDeviceIntRegion dirty(Rect(0,0,16,16));
+    dirty.rects.emplace_back(304,164,16,16);
+    auto* output = static_cast<uint8_t*>(screen.Bits());
+    for (int frame = 1; frame <= 64; ++frame) {
+        auto* dt = buffer.StartRemoteDrawingInRegion({320,180}, dirty);
+        assert(dt);
+        const auto previous = output[0];
+        for (int y = 0; y < 180; ++y) {
+            auto* line = reinterpret_cast<uint32_t*>(dt->pixels + dt->stride * y);
+            std::fill_n(line, 320, 0xff000000u | frame);
+        }
+        if (frame % 2 == 0) {
+            buffer.DrawToView(view, bounds);
+            assert(output[0] == previous);
+        }
+        buffer.EndRemoteDrawingInRegion(&gecko, &window, view, dt, dirty);
+        assert(output[0] == frame && output[179*screen.BytesPerRow()+319*4] == frame);
+        const int middle = frame == 1 || frame % 2 == 0 ? frame : frame - 1;
+        assert(output[90*screen.BytesPerRow()+160*4] == middle);
+    }
+    buffer.DrawToView(view, bounds);
+    assert(copied == 0 && gecko.invalid.empty());
+    screen.Unlock();
+    std::puts("Haiku app_server: 64 frames, damage and expose pixels OK");
+}
+#else
 int main() {
     HaikuWindowBuffer buffer;
     nsWindow gecko;
     HaikuWindow window;
     HaikuView view;
-    auto paint = [&](const LayoutDeviceIntRegion& region) {
-        view = {};
-        copied = calls = 0;
-        buffer.EndRemoteDrawingInRegion(&gecko, &window, &view, nullptr, region);
-        assert(!rendering && !locked);
-    };
-    BBitmap back({0,0,1919,1079}, 0, B_RGBA32);
-    buffer.mBackBitmap = &back;
+    LayoutDeviceIntSize size{1920,1080};
     LayoutDeviceIntRegion corners(Rect(0,0,16,16));
     corners.rects.emplace_back(1904,1064,16,16);
-    paint(corners);
-    assert(copied == 8294400 && calls == 1 && view.draws.size() == 1);
-    std::fill(back.bits.begin(), back.bits.end(), 0x55);
-    paint(corners);
-    assert(copied == 2048 && view.syncs == 1 && view.draws.size() == 2);
+    auto begin = [&] {
+        view = {};
+        copied = calls = 0;
+        return buffer.StartRemoteDrawingInRegion(size, corners);
+    };
+    auto end = [&](DrawTarget* dt, const LayoutDeviceIntRegion& region) {
+        buffer.EndRemoteDrawingInRegion(&gecko, &window, &view, dt, region);
+        assert(!rendering && !locked);
+        if (view.drawn) assert(view.drawn->Bits() == dt->pixels);
+    };
+    auto expose = [&] {
+        assert(window.LockWithTimeout(0) == B_OK);
+        buffer.DrawToView(&view, {0,0,1919,1079});
+        window.Unlock();
+    };
+    auto* dt = begin();
+    assert(dt && !buffer.StartRemoteDrawingInRegion(size, corners));
+    auto* pixels = dt->pixels;
+    pixels[0] = 0x55;
+    end(dt, corners);
+    assert(!copied && view.draws.size() == 1 && view.draws[0].right == 1919);
+    for (int i = 0; i < 300; ++i) {
+        dt = begin();
+        assert(dt && dt->pixels == pixels && pixels[0] == 0x55);
+        pixels[1] = uint8_t(i);
+        end(dt, Rect(0,0,1920,1080));
+        assert(!copied && !calls && view.syncs == 1 && view.drawn->bits[1] == uint8_t(i));
+    }
+    end(begin(), corners);
+    assert(!copied && view.syncs == 1 && view.draws.size() == 2);
     assert(!(view.draws[0] != BRect(0,0,15,15)));
     assert(!(view.draws[1] != BRect(1904,1064,1919,1079)));
-    const auto& front = buffer.mFrontBitmap->bits;
-    assert(front.front() == 0x55 && front.back() == 0x55 && front[7680*500] == 0xcd);
-    std::printf("Full HD: 8294400 bytes, two 16x16 updates: %zu bytes, one sync\n", copied);
+    dt = begin();
+    expose();
+    assert(!view.drawn && !view.syncs);
+    end(dt, corners);
+    assert(!copied && view.draws.size() == 1 && view.draws[0].right == 1919);
+    std::puts("SWGL: 300 Full HD frames, 0 inter-bitmap bytes, concurrent expose deferred");
 
-    BBitmap smaller({0,0,31,15}, 12, B_RGBA32);
-    for (int y = 0; y < 16; ++y)
-        std::fill_n(smaller.bits.data() + y*smaller.stride, 128, y);
-    buffer.mBackBitmap = &smaller;
-    paint(Rect(0,0,1,1));
-    assert(copied == 2048 && buffer.mFrontBitmap->bits.back() == 15);
-    paint(Rect(-12,-2,16,3));
-    assert(copied == 16 && view.draws.size() == 1 && !(view.draws[0] != BRect(0,0,3,0)));
-    paint(Rect(32,4,1,1));
+    size = {31,16};
+    failAllocation = true;
+    assert(!begin());
+    expose();
+    assert(view.drawn && view.drawn->Bits() == pixels);
+    failAllocation = false;
+    failTarget = true;
+    assert(!begin() && copied == 31*4*16);
+    failTarget = false;
+    dt = begin();
+    assert(dt && dt->pixels[0] == 0x55 && dt->stride == 128);
+    end(dt, corners);
+    assert(!copied && view.draws.size() == 1 && view.draws[0].right == 30);
+    end(begin(), Rect(-12,-2,16,3));
+    assert(!copied && view.draws.size() == 1 && !(view.draws[0] != BRect(0,0,3,0)));
+    end(begin(), Rect(32,4,1,1));
     assert(!copied && !view.syncs && gecko.invalid.empty());
     window.busy = true;
-    paint(Rect(30,12,10,20));
-    assert(copied == 32 && !view.syncs && gecko.invalid.size() == 1);
-    assert(gecko.invalid[0].width == 2 && gecko.invalid[0].height == 4);
+    end(begin(), Rect(30,12,10,20));
+    assert(!copied && !view.syncs && gecko.invalid.size() == 1);
+    assert(gecko.invalid[0].width == 1 && gecko.invalid[0].height == 4);
+    dt = begin();
+    buffer.Destroy();
+    dt->pixels[0] = 0;
+    end(dt, corners);
+    assert(!view.drawn && !begin());
 }
+#endif

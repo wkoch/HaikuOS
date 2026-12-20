@@ -9,7 +9,8 @@ using bigtime_t = int64_t;
 using uint8 = uint8_t;
 enum { B_OK, B_BUSY, B_DEV_NOT_READY, B_INTERRUPTED, B_TIMED_OUT };
 enum { B_ABSOLUTE_TIMEOUT = 1, B_CAN_INTERRUPT = 2 };
-static bigtime_t now;
+static bigtime_t now, readTime;
+static void (*onWait)();
 static bool interrupt, inject;
 static int waits;
 static int atomic_test_and_set(int* p, int value, int expected)
@@ -20,7 +21,7 @@ static int atomic_test_and_set(int* p, int value, int expected)
 }
 static void atomic_set(int* p, int value) { *p = value; }
 static bigtime_t system_time() { return now; }
-static int snooze(bigtime_t delay) { now += delay; return B_OK; }
+static int atomic_add(int* p, int n) { int old = *p; *p += n; return old; }
 
 struct ConditionVariableEntry {
     bool notified = false;
@@ -30,6 +31,7 @@ struct ConditionVariableEntry {
         assert(flags == (B_ABSOLUTE_TIMEOUT|B_CAN_INTERRUPT));
         ++waits;
         if (interrupt) return B_INTERRUPTED;
+        if (onWait) onWait();
         if (notified) return B_OK;
         assert(deadline >= now && deadline-now <= 9000);
         now = deadline;
@@ -61,11 +63,13 @@ struct HIDReport {
     ProBookELAN::Queue fPending;
     uint8* fCurrentReport = nullptr;
     explicit HIDReport(Parser* p) : fParser(p) { assert(fPending.Init(1)); }
+    void DoneProcessing();
     status_t WaitForReport(bigtime_t timeout=INT64_MAX, const bool* pending=nullptr);
 };
 void HIDDevice::PollInput()
 {
     ++reads;
+    now += readTime;
     assert(report->fConditionVariable.entry);
     if (inject) {
         uint8 value = 7;
@@ -122,6 +126,27 @@ int main()
     const bool pending = true;
     assert(r.WaitForReport(INT64_MAX, &pending) == B_OK && r.fBusyCount == 1);
     r.fBusyCount = 0;
+
+    // Do not sleep through a release. Verify both the wakeup and the
+    // timeout when a second consumer is still processing its report.
+    const auto before = now;
+    r.fBusyCount = 1;
+    assert(r.WaitForReport(0) == B_BUSY && now == before);
+    assert(r.WaitForReport(100) == B_BUSY && now == before+100);
+    static HIDReport* current = &r;
+    onWait = [] { now += 80; current->DoneProcessing(); };
+    assert(r.WaitForReport() == B_BUSY && now == before+180 && !r.fBusyCount);
+    onWait = nullptr;
+    inject = false;
+    readTime = 450;
+    d.fTransferLastschedule = now;
+    assert(r.WaitForReport(600) == B_BUSY && now == before+780);
+    d.fTransferLastschedule = now;
+    assert(r.WaitForReport(300) == B_BUSY && now == before+1230);
+    assert(!r.fConditionVariable.entry);
+    readTime = 0;
+    inject = true;
+    puts("HID contention wakeup at 80 us, bounded timeouts OK");
 
     // Simulate a sibling fetching our packet after queue check, before sleep.
     ConditionVariableEntry entry;
