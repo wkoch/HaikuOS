@@ -101,7 +101,8 @@ def stage(lock, dest, *, lab=False):
     notice = [output(*git, 'show', rev + ':License.md'), rev]
     roots = {DRIVERS + '/i2c_hid': 'i2c_hid', DRIVERS + '/hid_shared': 'hid_shared',
              PCH: 'pch', ACPICA: 'acpica'}
-    paths = {'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h',
+    paths = {'headers/private/device/power_managment.h': 'power_managment.h',
+             'build/config_headers/kernel_debug_config.h': 'kernel_debug_config.h',
              'headers/private/input/keyboard_mouse_driver.h': 'sim/input.h',
              'headers/private/i2c/i2c.h': 'sim/i2c.h',
              'headers/private/drivers/lendian_bitfield.h': 'sim/lendian_bitfield.h',

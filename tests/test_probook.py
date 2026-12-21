@@ -72,6 +72,7 @@ class Report(unittest.TestCase):
                 fi''',
                 'listusb': 'echo "1234:abcd /dev/bus/usb/0 PRIVATE"',
                 'screenmode': 'echo 1920 1080',
+                'probook-efficiency': 'echo "efficiency elapsed_s=1.000 cpu_pct=18.500 used_mib=320.000 amd_peak_c=na battery_valid_s=0.000 battery_w=na battery_j=na"',
                 'probook-audio': '''[ "$#" = 0 ] || exit 1
                     echo "audio_input available channels=2 rate=48000"
                     echo "audio_input PRIVATE"''',
@@ -94,6 +95,7 @@ class Report(unittest.TestCase):
             for key in ['8086:2723', '1234:abcd', 'PNP0C50', 'probook/elan ELAN071B']:
                 self.assertIn(key, report)
             self.assertIn('audio_input available channels=2 rate=48000', report)
+            self.assertIn('efficiency elapsed_s=1.000 cpu_pct=18.500', report)
             self.assertIn('audio_test no_buffers', report)
             self.assertIn('panel hits=6 primary=6 secondary=1 up=7', report)
             self.assertIn('audio_output sent', report)

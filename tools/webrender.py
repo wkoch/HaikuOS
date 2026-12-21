@@ -72,13 +72,15 @@ def weston():
                         server.kill()
 
 
-def compare(playback, executable, libraries, clip, dimensions=None):
+def compare(playback, executable, libraries, clip, dimensions=None, metrics=None):
     count = 30 * len(dimensions) if dimensions else 300
     results = []
     for direct in (False, True):
         with weston() as env:
-            result, trace = playback(executable, libraries, clip, env, direct, dimensions)
+            result, trace = playback(executable, libraries, clip, env, direct, dimensions, metrics)
         textures = verify(trace, direct, count)
+        if metrics is not None:
+            metrics[-1]['texture_pairs'] = textures
         route = 'exportação direta' if direct else 'cópia na GPU'
         print(f'Gecko {clip.stem} {route}, {count} importações, {textures} pares de texturas, '
               f'{result["dropped"]} descartes', flush=True)

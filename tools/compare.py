@@ -58,6 +58,26 @@ def gpu_status(report):
             yield 'Leitura de pixel OpenGL confirmada'
 
 
+def efficiency_status(report):
+    number = r'([0-9]{1,10}\.[0-9]{3}|na)'
+    names = ('elapsed_s','cpu_pct','used_mib','amd_peak_c','battery_valid_s','battery_w','battery_j')
+    pattern = 'efficiency ' + ' '.join(name+'='+number for name in names)
+    for line in report.splitlines():
+        match = re.fullmatch(pattern, line)
+        if not match:
+            continue
+        duration, cpu, memory, peak, valid, watts, energy = match.groups()
+        if 'na' in (duration,cpu,memory,valid) or not 0 < float(duration) or float(cpu) > 100:
+            continue
+        yield f'Janela de {duration} s  CPU {cpu}%  Memória usada {memory} MiB'
+        if peak != 'na':
+            yield f'Pico térmico AMD {peak} °C'
+        if watts != 'na' and energy != 'na' and 0 < float(valid) <= float(duration):
+            yield f'Descarga da bateria {watts} W  {energy} J em {valid} s válidos'
+        else:
+            yield 'Potência de descarga indisponível'
+
+
 def input_status(report):
     """Describe observable counters without equating reads with physical input."""
     for line in report.splitlines():
@@ -79,6 +99,9 @@ def input_status(report):
         if re.fullmatch(r'ELAN-events /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
                         r'04f3:(?:2ad8|312c) primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ '
                         r'slow20ms=[0-9]+ max_us=[0-9]+', line):
+            yield line
+        if re.fullmatch(r'ELAN-bus /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+                        r'04f3:(?:2ad8|312c) p95_upper_us=[0-9]{1,10} p99_upper_us=[0-9]{1,10}', line):
             yield line
         if re.fullmatch(r'ELAN-touch /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
                         r'04f3:(?:2ad8|312c) slots=(?:[1-9]|1[0-6]) other_slot=[0-9]+', line):
@@ -158,6 +181,7 @@ def compare(linux, haiku):
             yield f'ACPI {key}  ' + ('presente' if found else 'ausente no relatório')
     yield from elan_status(linux, haiku)
     yield from input_status(haiku)
+    yield from efficiency_status(haiku)
     yield from gpu_status(haiku)
     if 'PNP0C50' in linux and not re.search(r'^/dev/input/.*i2c', haiku, re.M | re.I):
         yield 'Verifique a enumeração I²C antes de testar o driver de entrada.'

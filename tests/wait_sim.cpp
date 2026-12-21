@@ -1,3 +1,4 @@
+#include "ProBookTiming.h"
 // Exercise the prepared Haiku wait and transfer methods with a deterministic clock.
 #include <cassert>
 #include <cstdint>
@@ -84,6 +85,18 @@ void HIDDevice::PollInput()
 
 int main()
 {
+    ProBookRetry backoff;
+    const unsigned pauses[] = {4000,8000,16000,32000,50000,50000};
+    for (unsigned pause : pauses) assert(backoff.Error() == pause);
+    backoff.Success();
+    assert(backoff.Error() == 4000);
+    uint32_t bins[8] = {};
+    assert(!ProBookPercentile(bins, 0, 99));
+    bins[ProBookBucket(1000)] = 95;
+    bins[ProBookBucket(1001)] = 3;
+    bins[ProBookBucket(90000)] = 2;
+    assert(ProBookPercentile(bins, 90000, 95) == 1000);
+    assert(ProBookPercentile(bins, 90000, 99) == 90000);
     Parser p;
     HIDReport r(&p);
     auto& d = p.device;

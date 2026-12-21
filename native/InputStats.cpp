@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "ProBookInput.h"
+#include "ProBookTiming.h"
 
 static bool BluetoothRunning()
 {
@@ -45,6 +46,9 @@ static void Inspect(const char* folder)
             printf("ELAN-events %s 04f3:%04x primary=%u secondary=%u up=%u "
                 "slow20ms=%u max_us=%u\n", path, s.product, s.primary, s.secondary,
                 s.up, s.slow, s.maxUs);
+            printf("ELAN-bus %s 04f3:%04x p95_upper_us=%u p99_upper_us=%u\n",
+                path, s.product, ProBookPercentile(s.latency, s.maxUs, 95),
+                ProBookPercentile(s.latency, s.maxUs, 99));
             if (s.touchSlots)
                 printf("ELAN-touch %s 04f3:%04x slots=%u other_slot=%u\n",
                     path, s.product, s.touchSlots, s.otherSlot);

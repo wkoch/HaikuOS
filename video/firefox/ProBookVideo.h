@@ -2,6 +2,8 @@
 // Included by libavcodec/avcodec.c in Firefox's private FFmpeg build only.
 #include "libavutil/hwcontext_vulkan.h"
 #include <unistd.h>
+#include <time.h>
+#include <pthread.h>
 
 static int pb_switch(const char *key)
 {
@@ -35,11 +37,47 @@ static int pb_buffer(AVCodecContext *c, AVFrame *frame, int flags)
     return c->internal->pb_buffer(c, frame, flags);
 }
 
+static int64_t pb_time(clockid_t clock)
+{
+    struct timespec ts;
+    if (clock_gettime(clock, &ts)) return -1;
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec/1000;
+}
+
+// Only managed contexts participate. Keep a bounded, process-local hold per
+// codec. No frame contents, URLs or user identifiers are recorded.
+static pthread_mutex_t pb_guard_lock = PTHREAD_MUTEX_INITIALIZER;
+static PBHold pb_holds[3];
+
+static int pb_fixed(void)
+{
+    return pb_switch("PROBOOK_VIDEO_FIXED") || pb_switch("PROBOOK_VIDEO_CPU_SPLIT")
+        || pb_switch("PROBOOK_VIDEO_STAGE");
+}
+
+static int pb_hold(AVCodecContext *c, int w, int h, int record)
+{
+    int64_t now = pb_time(CLOCK_MONOTONIC);
+    if (now < 0 || w <= 0 || h <= 0) return 0;
+    PBHold *hold = &pb_holds[c->codec_id == AV_CODEC_ID_H264 ? 0 :
+                            c->codec_id == AV_CODEC_ID_HEVC ? 1 : 2];
+    pthread_mutex_lock(&pb_guard_lock);
+    if (record)
+        *hold = (PBHold){ c->codec_id, w, h, now + 30000000 };
+    int skip = pb_held(hold, c->codec_id, w, h, now);
+    pthread_mutex_unlock(&pb_guard_lock);
+    if (skip && pb_switch("PROBOOK_VIDEO_TRACE"))
+        fprintf(stderr, "probook_guard %s %dx%d\n", record ? "stall" : "software", w, h);
+    return skip;
+}
+
 static void pb_open(AVCodecContext *c)
 {
     AVBufferRef *device = NULL;
     if (!pb_codec(c->codec_id) || c->hw_device_ctx || c->hw_frames_ctx ||
         pb_switch("PROBOOK_VIDEO_SOFTWARE") || access("/dev/dri/renderD128", F_OK))
+        return;
+    if (!pb_fixed() && pb_hold(c, c->width, c->height, 0))
         return;
     if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VULKAN, "AMD", NULL, 0) < 0)
         return;
@@ -71,7 +109,7 @@ static void pb_open(AVCodecContext *c)
 // uses opaque and may fall back to FFmpeg's software pool. Only the local
 // view has software dimensions and format. Decoder reference frames stay on
 // the GPU. Frame threads are disabled for this context.
-static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
+static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src, int cpu, int *used)
 {
     if (!src->hw_frames_ctx || src->width <= 0 || src->height <= 0 ||
         src->width > 16384 || src->height > 16384)
@@ -99,12 +137,19 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
     if (hw->sw_format == AV_PIX_FMT_YUV420P)
         return av_hwframe_transfer_data(dst, src, 0);
 
-    if (!dst->buf[1] && !pb_switch("PROBOOK_VIDEO_CPU_SPLIT")) {
+    const int adaptive = cpu < 0;
+    if (adaptive)
+        cpu = pb_plan(&c->internal->pb_adaptive, src->width, src->height,
+                      dst->linesize[0], dst->linesize[1], dst->linesize[2]);
+    if (!dst->buf[1] && !cpu) {
         ret = av_hwframe_transfer_data(dst, src, 0);
         if (ret != AVERROR(ENOSYS))
             return ret;
     }
 
+    if (adaptive && !cpu)
+        pb_unavailable(&c->internal->pb_adaptive);
+    *used = PB_CPU;
     // Point the NV12 transfer directly at the final luma plane. Only UV
     // needs scratch storage. Keep both buffers referenced through the wait.
     const int stride = FFALIGN(2*w, 64);
@@ -150,6 +195,42 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src)
     return ret;
 }
 
+static int pb_route(AVCodecContext *c, AVFrame *dst, AVFrame *src)
+{
+    int cpu = pb_switch("PROBOOK_VIDEO_CPU_SPLIT");
+    const AVHWFramesContext *hw = src->hw_frames_ctx ?
+        (const AVHWFramesContext *)src->hw_frames_ctx->data : NULL;
+    int used = PB_GPU;
+    if (pb_fixed() ||
+        !hw || hw->sw_format != AV_PIX_FMT_NV12)
+        return pb_download(c, dst, src, cpu, &used);
+    PBAdaptive *s = &c->internal->pb_adaptive;
+    int trace = pb_switch("PROBOOK_VIDEO_TRACE");
+    int64_t start = pb_time(CLOCK_MONOTONIC);
+    int64_t active = pb_time(CLOCK_THREAD_CPUTIME_ID);
+    int ret = pb_download(c, dst, src, -1, &used);
+    if (ret < 0) {
+        if (ret == AVERROR_EXTERNAL) pb_hold(c, src->width, src->height, 1);
+        return ret;
+    }
+    int64_t finish = pb_time(CLOCK_THREAD_CPUTIME_ID);
+    int64_t stop = pb_time(CLOCK_MONOTONIC);
+    if (active < 0 || start < 0 || finish < active || stop < start ||
+        stop-start > UINT32_MAX || finish-active > UINT32_MAX)
+        return ret;
+    if (trace)
+        fprintf(stderr, "probook_cost %s wall_us=%u cpu_us=%u\n",
+                used ? "cpu" : "gpu", (unsigned)(stop-start), (unsigned)(finish-active));
+    if (pb_stalled(s, stop-start))
+        pb_hold(c, src->width, src->height, 1);
+    if (pb_observe(s, used, stop-start, finish-active) && trace) {
+        fprintf(stderr, "probook_choice %s gpu_us=%u/%u cpu_us=%u/%u\n",
+            s->winner ? "cpu" : "gpu", s->wall[0][4], s->cpu[0][4],
+            s->wall[1][4], s->cpu[1][4]);
+    }
+    return ret;
+}
+
 static int pb_receive(AVCodecContext *c, AVFrame *frame)
 {
     // Gecko's Vulkan decoder owns its device and its frame allocator. Leave
@@ -158,7 +239,7 @@ static int pb_receive(AVCodecContext *c, AVFrame *frame)
     const int accelerated = frame->format == AV_PIX_FMT_VULKAN && !native;
     if (accelerated) {
         AVFrame *host = av_frame_alloc();
-        int ret = host ? pb_download(c, host, frame) : AVERROR(ENOMEM);
+        int ret = host ? pb_route(c, host, frame) : AVERROR(ENOMEM);
         if (ret >= 0 && pb_switch("PROBOOK_VIDEO_TRACE"))
             fprintf(stderr, "probook_output %s\n",
                     host->buf[1] ? "planes" : "single");

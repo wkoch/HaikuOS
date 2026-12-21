@@ -13,6 +13,7 @@ test -x /system/bin/probook-input
 test -x /system/apps/SoundRecorder
 report=$(probook-report)
 cp "$report" report.txt
+grep -E "^efficiency elapsed_s=[0-9.]+ cpu_pct=[0-9.]+ used_mib=[0-9.]+" report.txt
 # Remember the initial CLI report so the panel test ignores it.
 baseline="$report"
 grep -qx 'gpu_gl_pixel ok' report.txt

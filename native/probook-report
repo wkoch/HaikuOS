@@ -7,6 +7,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
 {
     echo "ProBook x360 435 G7 • 18Z98LA • $(uname -srmv)"
     echo "A presença de um dispositivo não confirma seu funcionamento."
+    probook-efficiency || echo "efficiency unavailable"
     echo "Vídeo"
     screenmode -s || echo "Modo indisponível"
     screenmode -s -B 2>/dev/null || echo "Brilho indisponível"

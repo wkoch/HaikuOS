@@ -6,6 +6,7 @@
     output=$(mktemp /tmp/ProBook-Radeon-XXXXXX) || exit 1
     {
         uname -svm
+        probook-efficiency || echo "efficiency unavailable"
         if [[ -e "$HOME/config/settings/kernel/drivers/amdgpu_boot_guard" ]]; then
             echo 'boot_guard present'
         fi

@@ -179,9 +179,27 @@ A rota de compatibilidade, executada separadamente sem o compositor Wayland, uso
 
 **Imagens do Haiku.** As duas imagens beta 6 iniciaram por USB e NVMe em QEMU. O áudio sintético passou em 39 janelas. O simulador HID passou nas 1.024 sequências de nove toques e na [disputa por relatórios](hardware.md#espera-do-elan-em-0230). Na imagem hrev60317, o apresentador sinalizou a ausência da GPU nos seis casos de um e dois dispositivos. O Firefox reproduziu os cinco formatos por software e concluiu a verificação WebGL. A bateria, a temperatura e a fluidez na Renoir permanecem sem medição.
 
+## Resultados de 0.24.0
+
+**Firefox 162 em Linux, Radeon Navi 48.** Na [rodada completa](firefox-0.24.0.json), o navegador sem janela reproduziu clipes de cinco segundos a 1080p60 em dois perfis descartáveis por codec. Os seis testes não tiveram descartes. A assinatura da amostra final coincidiu em cada par. A tabela divide o tempo de CPU aproximado da sessão pela duração efetivamente observada, entre 4,754 e 5,066 segundos. Uma CPU lógica ocupada por um segundo corresponde a 1.000 ms/s.
+
+| Codec | CPU por software (ms/s) | CPU adaptativo (ms/s) | Placa por software (W) | Placa adaptativo (W) | p99 da transferência adaptativa (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| H.264 | 789 | 699 | 25,88 | 26,24 | 2,440 |
+| HEVC | 936 | 742 | 25,50 | 27,18 | 2,435 |
+| VP9 | 805 | 684 | 25,53 | 26,47 | 4,296 |
+
+A [política](eficiencia.md) escolheu o shader em cada clipe. Em cada sequência de 300 quadros, a CPU separou as cores em dez amostras e a GPU nas 290 restantes. No teste isolado da biblioteca, os pixels e os tempos coincidiram com a referência nos 900 quadros Full HD e nos 180 quadros VP9 com mudanças de tamanho. A seleção foi refeita a cada transição.
+
+A potência da placa aumentou enquanto o tempo de CPU diminuiu. O sensor inclui todas as tarefas da placa e exclui o consumo do restante do computador. A amostra é curta, a ordem foi fixa e houve outras tarefas simultâneas. Ainda não há conclusão sobre autonomia, temperatura ou economia total na Renoir.
+
+**Gecko e WebRender sob Weston.** O compositor importou os 1.080 descritores de cada rota. A exportação direta teve 23 descartes contra 19 com a cópia na GPU. A primeira rodada teve 17 contra 10. As assinaturas finais coincidiram dentro de cada par. A exportação direta segue restrita ao perfil de teste. Os números não são comparáveis aos do navegador sem janela.
+
+**Haiku em QEMU.** As variantes beta 6 completaram os quatro boots por USB e NVMe. A captura do tom de 730 Hz passou em 39 janelas. O relatório coletou CPU e memória e reconheceu a ausência dos sensores. No laboratório hrev60317, o Firefox 161 utilizou software, com H.264, HEVC, VP9, VP8, AV1 e H.264 novamente. Uma única textura WebGL recebeu o quadro final de cada clipe. Os pixels da primeira e última amostras coincidiram. A página registrou quatro descartes no primeiro clipe e zero nos outros cinco. A janela de oito segundos durante a reprodução mediu 16,09% de CPU da VM. A medição não inclui uma Radeon física.
+
 ## Quando migrar para o SSD
 
-**A versão 0.23.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.24.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

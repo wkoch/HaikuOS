@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.23.0-1
+version=0.24.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -62,6 +62,7 @@ fi
 app="$work/probook_tools"
 mkdir -p "$app/apps" "$app/bin" "$app/data/deskbar/menu/Applications"
 g++ -std=c++17 -Wall -Wextra -O2 ProBook.cpp -lbe -o "$app/apps/ProBook"
+g++ -std=c++17 -Wall -Wextra -O2 Efficiency.cpp -o "$app/bin/probook-efficiency"
 g++ -std=c++17 -Wall -Wextra -O2 InputStats.cpp -o "$app/bin/probook-input"
 g++ -std=c++17 -Wall -Wextra -O2 AudioProbe.cpp -lmedia -lbe -o "$app/bin/probook-audio"
 g++ -std=c++17 -Wall -Wextra -O2 GpuProbe.cpp -lGL -lbe -lgame -o "$app/bin/probook-gpu"

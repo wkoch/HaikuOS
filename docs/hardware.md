@@ -193,3 +193,9 @@ O [ensaio](../tests/hid_sim.cpp) cobre as duas ordens de chegada nos descritores
 Quando duas rotinas disputavam o mesmo relatório HID, a segunda podia dormir 3 ms mesmo que a primeira terminasse logo em seguida. O [patch](../patches/0010-elan-wakeup.patch) registra a espera antes de verificar o bloqueio, avisa quem aguarda ao liberar o relatório e desconta do prazo o tempo já gasto na transação I²C. Uma transação síncrona iniciada pode exceder o prazo. Nesse caso a rotina evita acrescentar outra espera.
 
 No [simulador](../tests/wait_sim.cpp), a liberação injetada aos 80 µs acordou a rotina nesse instante. Em oito segundos ociosos, foram mantidas as 889 leituras e 889 esperas. O ensaio cobre a disputa pelo relatório, sem determinar a causa das pausas de aproximadamente um segundo no touchpad físico.
+
+## Leituras do ELAN em 0.24.0
+
+O [driver I²C](../patches/0011-elan-timing.patch) passa a esperar 4, 8, 16, 32 e depois 50 ms entre tentativas após leituras com erro. Uma transação bem-sucedida reinicia a sequência. As esperas normais em repouso e durante o movimento continuam iguais. Isso encurta a pausa programada depois de um erro isolado. O simulador verifica a sequência, o teto e o reinício. A causa das travadas físicas ainda precisa de confirmação.
+
+O novo comando de leitura usa um identificador de versão próprio para manter o tamanho da estrutura consistente entre driver e coletor. As linhas `ELAN-bus` informam limites superiores para os percentis 95 e 99 do tempo de leitura do barramento, incluindo erros, desde a inicialização do dispositivo. Os limites são 1, 2, 4, 8, 16, 32 e 64 ms e o máximo observado. Zero indica ausência de amostras. Não são tempos entre o dedo e a tela. Os contadores dispensam o registro de coordenadas.

@@ -8,7 +8,11 @@ const video = document.querySelector("video");
 const clips = ["h264.mp4", "hevc.mp4", "vp9.webm", "vp8.webm", "av1.webm"];
 // Exercise the browser's video texture path. A standalone WebGL clear
 // cannot reveal a broken upload or missing blending.
-function composeVideo(source) {
+// Repeat the cold-start clip after changing codec four times. Reuse the
+// exact same bytes, GL resources and video element, including its dimensions.
+clips.push(clips[0]);
+let firstTexture;
+function makeRenderer() {
     const target = document.createElement("canvas");
     target.width = 160;
     target.height = 90;
@@ -44,32 +48,58 @@ function composeVideo(source) {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
-    function draw(alpha) {
-        const pixels = new Uint8Array(160*90*4);
-        gl.uniform1f(gl.getUniformLocation(program,"alpha"),alpha);
-        gl.drawArrays(gl.TRIANGLES,0,3);
-        gl.readPixels(0,0,160,90,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-        return pixels;
-    }
-    const base = draw(0), mixed = draw(0.5);
-    if (gl.getError() !== gl.NO_ERROR ||
-        !base.some((v,i) => i%4===0 && v>160) ||
-        !base.some((v,i) => i%4===0 && v<60)) return false;
-    for (let i=0; i<base.length; i+=4) {
-        for (let c=0; c<3; ++c) {
-            const expected = (base[i+c] + (c===1 ? 255 : 0))/2;
-            if (Math.abs(mixed[i+c]-expected)>2) return false;
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,640,360,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    return function composeVideo(source) {
+        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,source);
+        function draw(alpha) {
+            const pixels = new Uint8Array(160*90*4);
+            gl.uniform1f(gl.getUniformLocation(program,"alpha"),alpha);
+            gl.drawArrays(gl.TRIANGLES,0,3);
+            gl.readPixels(0,0,160,90,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+            return pixels;
         }
-    }
-    return true;
+        const base = draw(0), mixed = draw(0.5);
+        if (gl.getError() !== gl.NO_ERROR ||
+            !base.some((v,i) => i%4===0 && v>160) ||
+            !base.some((v,i) => i%4===0 && v<60)) return false;
+        for (let i=0; i<base.length; i+=4) {
+            for (let c=0; c<3; ++c) {
+                const expected = (base[i+c] + (c===1 ? 255 : 0))/2;
+                if (Math.abs(mixed[i+c]-expected)>2) return false;
+            }
+        }
+        if (clipNumber === 1) firstTexture = base;
+        if (clipNumber === 6 && !base.every((value, i) => value === firstTexture[i]))
+            return false;
+        return true;
+    };
+}
+
+const composeVideo = makeRenderer();
+let ticket, last, gaps, clipNumber = 0;
+function observe(t) {
+    if (last !== undefined) gaps.push(t-last);
+    last = t;
+    ticket = video.requestVideoFrameCallback(observe);
 }
 
 function next() {
+    last = undefined;
+    gaps = [];
     video.src = clips.shift();
+    ticket = video.requestVideoFrameCallback(observe);
     video.play();
 }
 video.onended = () => {
+    video.cancelVideoFrameCallback(ticket);
+    const q = video.getVideoPlaybackQuality();
+    gaps.sort((a,b)=>a-b);
+    const percentile = p => gaps.length ? Math.round(1000*gaps[Math.ceil(gaps.length*p)-1]) : -1;
+    ++clipNumber;
+    if (typeof dump === 'function')
+        dump("probook_web clip="+clipNumber+" total="+q.totalVideoFrames+
+             " dropped="+q.droppedVideoFrames+" gaps="+gaps.length+
+             " p95_us="+percentile(.95)+" p99_us="+percentile(.99)+"\n");
     if (video.videoWidth !== 640 || video.videoHeight !== 360 || video.currentTime < 1.9)
         return;
     const frame = document.createElement("canvas");

@@ -13,6 +13,7 @@ grep -qx 'devices 1636' "$HOME/config/settings/kernel/drivers/amdgpu"
 test -f /system/packages/mesa_radeon-26.2.6-2-x86_64.hpkg
 test -f /system/lib/libdrm_amdgpu.so
 test -f /system/lib/libffi.so.8
+probook-efficiency | grep -E "^efficiency elapsed_s=[0-9.]+ cpu_pct=[0-9.]+ used_mib=[0-9.]+"
 test -x /system/bin/probook-sdma
 test -e /system/add-ons/kernel/drivers/input/i2c_hid
 grep -aq AMDI0010-rx /system/add-ons/kernel/busses/i2c/pch_i2c
@@ -63,17 +64,23 @@ test -f /system/apps/Firefox/lib/libavutil.so.61
 test -f /system/lib/libavcodec.so.60
 test ! -e /system/lib/libavcodec.so.63
 profile=$(mktemp -d)
+echo 'user_pref("browser.dom.window.dump.enabled",true);' >"$profile/user.js"
 PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!
+sample_pid=
 for step in {1..40}; do
     frames=$(grep -cx 'probook_ffmpeg h264 software 640x360 yuv420p' firefox.log || true)
     hevc=$(grep -cx 'probook_ffmpeg hevc software 640x360 yuv420p' firefox.log || true)
     vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
-    if (( frames >= 60 && hevc >= 60 && vp9 >= 60 )); then break; fi
+    if [[ -z $sample_pid ]] && (( frames > 0 )); then
+        probook-efficiency 8 >playback.metrics &
+        sample_pid=$!
+    fi
+    if (( frames >= 120 && hevc >= 60 && vp9 >= 60 )); then break; fi
     sleep 1
 done
 # Allow the terminal video event, Canvas readback and QEMU screenshot.
-sleep 14
+sleep 10
 if ! kill -0 "$pid"; then
     tail -20 firefox.log
     exit 1
@@ -81,7 +88,12 @@ fi
 vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
 kill "$pid"
 wait "$pid" || true
+wait "$sample_pid"
+grep '^efficiency ' playback.metrics
+for i in {1..6}; do
+    grep -E "^probook_web clip=$i total=60 dropped=[0-9]+ gaps=[1-9][0-9]* p95_us=[0-9]+ p99_us=[0-9]+$" firefox.log
+done
 echo "Firefox private FFmpeg software h264=$frames hevc=$hevc vp9=$vp9"
-(( frames >= 60 && hevc >= 60 && vp9 >= 60 ))
+(( frames >= 120 && hevc >= 60 && vp9 >= 60 ))
 if grep -q '^probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi
 echo LAB_CHECKED

@@ -42,12 +42,14 @@
  #define WRAP_CONFIG(allowed_type, field, var, field_type, sentinel_check)   \
 --- a/libavcodec/internal.h
 +++ b/libavcodec/internal.h
-@@ -49,4 +49,8 @@
+@@ -49,4 +49,10 @@
++#include "ProBookAdaptive.h"
  typedef struct AVCodecInternal {
 +    // Original browser allocator, never used for Vulkan reference frames.
 +    int (*pb_buffer)(AVCodecContext *, AVFrame *, int);
 +    enum AVPixelFormat (*pb_format)(AVCodecContext *, const enum AVPixelFormat *);
 +    AVBufferRef *pb_uv;
++    PBAdaptive pb_adaptive;
      /**
       * When using frame-threaded decoding, this field is set for the first
       * worker thread (e.g. to decode extradata just once).

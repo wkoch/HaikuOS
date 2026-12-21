@@ -1,15 +1,16 @@
 """Private FFmpeg for the native Haiku Firefox. No system-wide codec changes."""
 from pathlib import Path
 import os
+import json
 import shutil
 import subprocess
 import tarfile
 import tempfile
 
 if __package__:
-    from . import vulkan_video as vk
+    from . import efficiency, vulkan_video as vk
 else:
-    import vulkan_video as vk
+    import efficiency, vulkan_video as vk
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'video/firefox'
@@ -34,6 +35,7 @@ def prepare(work, cache, fetch):
     shutil.copyfile(SOURCE/"ProBookExternal.h",source/"libavutil/ProBookExternal.h")
     vk.shader(source/'libavutil','split')
     vk.shader(source/'libavutil','split','byte_edges')
+    shutil.copyfile(SOURCE/'ProBookAdaptive.h',source/'libavcodec/ProBookAdaptive.h')
     shutil.copyfile(SOURCE/'ProBookVideo.h',source/'libavcodec/ProBookVideo.h')
 
 
@@ -141,10 +143,11 @@ def present_surface(folder, codec, packets, reference):
 def compare(folder, codec, path, surfaces=False):
     packets_for(folder, codec, path)
     reference = []
-    for mode in ('software','vulkan','cpu_split','staged','shared'):
+    for mode in ('software','vulkan','cpu_split','staged','shared','adaptive'):
         backend = 'software' if mode == 'software' else 'vulkan'
         env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
                    PROBOOK_VIDEO_SOFTWARE=str(int(backend == 'software')),PROBOOK_VIDEO_TRACE='1')
+        env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
         env.pop('TEST_SHARED_IMAGE', None)
         env.pop('TEST_ALLOW_PADDING', None)
         if mode == 'cpu_split':
@@ -152,13 +155,15 @@ def compare(folder, codec, path, surfaces=False):
             env['TEST_ALLOW_PADDING'] = '1'
         env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
         env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode == 'cpu_split'))
-        if mode in ('shared','cpu_split','staged'):
+        if mode in ('shared','cpu_split','staged','adaptive'):
             env['TEST_SHARED_IMAGE'] = '1'
         with (folder/'packets').open('rb') as src:
             run = subprocess.run([folder/'test',codec],stdin=src,env=env,cwd=folder,
                                  capture_output=True,text=True,timeout=90,check=True)
         rows = run.stdout.splitlines()
         logs = run.stderr.splitlines()
+        if mode == 'adaptive':
+            efficiency.choices(run.stderr, 300)
         path_name = 'direct' if mode == 'shared' else 'staged'
         if mode in ('shared','staged') and (logs.count('probook_transfer '+path_name) != 300 or
                                           'probook_scratch' in run.stderr):
@@ -196,7 +201,7 @@ def measure_transfer(folder):
             for cpu in (trial % 2, 1 - trial % 2):
                 env = dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec'), TEST_SHARED_IMAGE='1',
                            PROBOOK_VIDEO_TRACE='1', PROBOOK_VIDEO_SOFTWARE='0',
-                           PROBOOK_VIDEO_STAGE='0', PROBOOK_VIDEO_CPU_SPLIT=str(cpu))
+                           PROBOOK_VIDEO_FIXED='1', PROBOOK_VIDEO_STAGE='0', PROBOOK_VIDEO_CPU_SPLIT=str(cpu))
                 with (folder/'packets').open('rb') as packets:
                     start = cpu_ms()
                     run = subprocess.run([folder/'test','vp9',allocation],stdin=packets,env=env,
@@ -249,15 +254,16 @@ def adaptive_vp9(folder, surfaces=False):
                 sizes.append(','.join(fields))
     (folder/'sizes').write_text('\n'.join(sizes)+'\n')
     frames = []
-    for mode in ('software','vulkan','shared','staged'):
+    for mode in ('software','vulkan','shared','staged','adaptive'):
         software = mode == 'software'
         env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
                    PROBOOK_VIDEO_SOFTWARE=str(int(software)),PROBOOK_VIDEO_TRACE='1')
+        env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
         env.pop('TEST_SHARED_IMAGE',None)
         env.pop('TEST_ALLOW_PADDING',None)
         env['PROBOOK_VIDEO_CPU_SPLIT'] = '0'
         env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
-        if mode in ('shared','staged'):
+        if mode in ('shared','staged','adaptive'):
             env['TEST_SHARED_IMAGE'] = '1'
         run = subprocess.run([folder/'test','vp9'],input=b''.join(packets),env=env,cwd=folder,
                              capture_output=True,timeout=60,check=True)
@@ -266,6 +272,10 @@ def adaptive_vp9(folder, surfaces=False):
         rows = run.stdout.decode().splitlines()
         if [line.split()[:2] for line in rows] != [[str(i),dimensions[i//30]] for i in range(count)]:
             raise ValueError('Sequência VP9 incompleta na troca de resolução')
+        if mode == 'adaptive':
+            decision = efficiency.choices(run.stderr.decode(), count)
+            if len(decision['choices']) < len(dimensions):
+                raise ValueError('Faltou recalibrar ao mudar de resolução')
         if mode in ('shared','staged'):
             tag = b'probook_transfer direct' if mode == 'shared' else b'probook_transfer staged'
             transfers = [line for line in run.stderr.splitlines()
@@ -306,7 +316,11 @@ if __name__ == '__main__':
                         help="Apresentar superfícies FFmpeg pela fila Vulkan em Linux")
     parser.add_argument("--webrender", action="store_true",
                         help="Comparar exportação direta e cópia DRM no Firefox Linux com Weston")
+    parser.add_argument("--metrics", type=Path, help="Salvar métricas por clipe em JSON")
     args = parser.parse_args()
+    if args.metrics and not args.firefox:
+        parser.error("--metrics requer --firefox")
+    metrics = [] if args.metrics else None
     if args.webrender and not args.firefox:
         parser.error("--webrender requer --firefox")
     if args.ffvpx and not args.firefox:
@@ -344,11 +358,18 @@ if __name__ == '__main__':
                 if args.measure_transfer and file.stem == 'vp9':
                     measure_transfer(folder)
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):
-                firefox_playback.run(args.firefox, folder/'codec', file)
+                if metrics is not None:
+                    firefox_playback.benchmark(args.firefox, folder/'codec', file, metrics)
+                else:
+                    firefox_playback.run(args.firefox, folder/'codec', file)
             if args.webrender and file.stem != 'av1':
                 import webrender
-                webrender.compare(firefox_playback.run, original, folder/'codec', file)
+                webrender.compare(firefox_playback.run, original, folder/'codec', file, metrics=metrics)
         dimensions = adaptive_vp9(folder,args.surfaces)
         if args.webrender:
             webrender.compare(firefox_playback.run, original, folder/'codec',
-                              adaptive_webm(folder, dimensions), dimensions)
+                              adaptive_webm(folder, dimensions), dimensions, metrics)
+
+        if args.metrics:
+            args.metrics.write_text(json.dumps(dict(schema=1, playback=metrics), indent=2)+'\n')
+            print('Métricas em', args.metrics)

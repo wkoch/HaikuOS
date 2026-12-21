@@ -1,0 +1,47 @@
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -12,6 +12,7 @@
+ #include "HIDParser.h"
+ #include "I2CHIDProtocol.h"
+ #include "ProBookInput.h"
++#include "ProBookTiming.h"
+
+
+ class ProtocolHandler;
+@@ -45,6 +46,8 @@
+ private:
+ 	int32 fReads = 0, fErrors = 0, fEmpty = 0;
+ 	int32 fInvalid = 0, fPackets = 0, fDropped = 0;
++	ProBookRetry fRetry;
++	int32 fLatency[8] = {};
+ 	int32 fSlowReads = 0, fMaxReadUs = 0;
+ 	void PollInput();
+ #if 0
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -208,6 +208,8 @@
+ 	stats.packets = atomic_get(&fPackets);
+ 	stats.dropped = atomic_get(&fDropped);
+ 	stats.slow = atomic_get(&fSlowReads);
++	for (int i = 0; i < 8; ++i)
++		stats.latency[i] = atomic_get(&fLatency[i]);
+ 	stats.maxUs = atomic_get(&fMaxReadUs);
+ }
+
+@@ -226,11 +228,13 @@
+ 		atomic_add(&fSlowReads, 1);
+ 	if (elapsed > atomic_get(&fMaxReadUs))
+ 		atomic_set(&fMaxReadUs, elapsed > 0x7fffffff ? 0x7fffffff : (int32)elapsed);
++	atomic_add(&fLatency[ProBookBucket(elapsed)], 1);
+ 	if (status != B_OK) {
+ 		atomic_add(&fErrors, 1);
+-		fTransferLastschedule = system_time() + 50000;
+-		return;
+-	}
++		fTransferLastschedule = system_time() + fRetry.Error();
++		return;
++	}
++	fRetry.Success();
+
+ 	uint8 id = 0;
+ 	const uint8* payload = NULL;
