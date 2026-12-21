@@ -12,10 +12,11 @@
 
      /* Modifier info list to free at uninit */
      VkImageDrmFormatModifierListCreateInfoEXT *modifier_info;
-@@ -220,6 +225,8 @@
+@@ -220,6 +225,9 @@
 
  typedef struct AVVkFrameInternal {
      pthread_mutex_t update_mutex;
++    uint64_t pb_serial;
 +    uint32_t pb_memory_type;
 +    uint32_t pb_dedicated, pb_export;
 

@@ -2,11 +2,11 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C, um teclado virtual PT-BR, o Firefox nativo e uma sonda PCI de vídeo.
 
-**Versão 0.25.0 em testes.** O ProBook já iniciou em Full HD a 60 Hz pelo framebuffer. O teclado ABNT2, o Wi-Fi e a saída de som funcionaram em testes anteriores. A tela tátil e o touchpad responderam com falhas. A voz no microfone e o pareamento Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
+**Versão 0.26.0 em testes.** O ProBook já iniciou em Full HD a 60 Hz pelo framebuffer. O teclado ABNT2, o Wi-Fi e a saída de som funcionaram em testes anteriores. A tela tátil e o touchpad responderam com falhas. A voz no microfone e o pareamento Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
 
-A versão 0.25.0 testa [superfícies de vídeo entre processos](docs/graficos.md#superfícies-entre-processos-em-0250), considera atrasos repetidos ao [escolher entre CPU e GPU](docs/eficiencia.md) e corrige a [espera do controlador I²C](docs/hardware.md#prazo-de-leitura-do-elan-em-0250). O Firefox distribuído ainda precisa de integração com o consumidor Vulkan. Os [resultados](docs/validacao.md#resultados-de-0250) distinguem o navegador em Linux, o protótipo independente e os testes do Haiku em máquina virtual.
+A versão 0.26.0 [reutiliza as superfícies de vídeo](docs/graficos.md#reutilização-de-superfícies-em-0260) no apresentador experimental e corrige a [ordem das notificações do ELAN](docs/hardware.md#notificação-do-elan-em-0260). O [patch do WebRender](docs/graficos.md#recuperação-do-webrender-em-0260) recupera o desenho direto depois de falhas temporárias. O Firefox da imagem ainda usa o libxul original. Veja os [resultados por ambiente](docs/validacao.md#resultados-de-0260).
 
-## Navegação na versão 0.25.0
+## Navegação na versão 0.26.0
 
 Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O seletor na barra de leitura troca o tema sem baixar o documento de novo. Clique em **Salvar tema** para usar a escolha nas próximas visitas ou **Sempre original aqui** para abrir o site completo por padrão. Em textos com pelo menos três subtítulos de segundo nível, use **Seções** para ir direto ao trecho desejado. O Firefox conserva a frequência de animação padrão.
 
@@ -22,7 +22,7 @@ O [Firefox do laboratório](docs/graficos.md#vp9-e-memória-compartilhada-na-ver
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.25.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.26.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 

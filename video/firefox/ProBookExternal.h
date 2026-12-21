@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Private FFmpeg diagnostic. Only frames from our own allocation pool.
 #include "ProBookWire.h"
+#include <stdatomic.h>
 
 static void pb_identity(VulkanDevicePriv *dev, PBWire *w)
 {
@@ -55,7 +56,7 @@ static int pb_profile(const VkVideoProfileListInfoKHR *list, PBWire *w)
 }
 
 // Exclusively hold the source until the recipient releases the image.
-int av_probook_export(AVFrame *src, PBWire *w, int fds[2])
+int av_probook_export(AVFrame *src, PBWire *w, int fds[2], const PBWire *slots)
 {
     fds[0] = fds[1] = -1;
     if (src->format != AV_PIX_FMT_VULKAN || !src->hw_frames_ctx || !src->data[0] ||
@@ -79,7 +80,7 @@ int av_probook_export(AVFrame *src, PBWire *w, int fds[2])
     pb_identity(a, w);
     if (w->families > FF_ARRAY_ELEMS(w->qfs) || pb_profile(vk->create_pnext, w) < 0)
         return AVERROR(ENOSYS);
-    w->version = 1;
+    w->version = 2;
     w->width = src->width;
     w->height = src->height;
     w->coded_width = source->width;
@@ -91,14 +92,23 @@ int av_probook_export(AVFrame *src, PBWire *w, int fds[2])
     w->dedicated = f->internal->pb_dedicated;
     w->handle_types = f->internal->pb_export;
     w->size = f->size[0];
-    if (out->GetMemoryFdKHR(a->p.act_dev, &(VkMemoryGetFdInfoKHR){
+    if (slots) {
+        // Never use process-local pointers, fd numbers or recyclable Vulkan
+        // handles as identity. The serial lives with this pool allocation.
+        static atomic_uint_fast64_t serial = 1;
+        if (!f->internal->pb_serial)
+            f->internal->pb_serial = atomic_fetch_add_explicit(&serial, 1, memory_order_relaxed);
+        w->serial = f->internal->pb_serial;
+        w->reuse = pb_matches(&slots[w->serial % PB_SLOTS], w);
+    }
+    if (!w->reuse && (out->GetMemoryFdKHR(a->p.act_dev, &(VkMemoryGetFdInfoKHR){
             .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, .memory = f->mem[0],
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT,
         }, &fds[0]) != VK_SUCCESS ||
         out->GetSemaphoreFdKHR(a->p.act_dev, &(VkSemaphoreGetFdInfoKHR){
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, .semaphore = f->sem[0],
             .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT,
-        }, &fds[1]) != VK_SUCCESS)
+        }, &fds[1]) != VK_SUCCESS))
         return AVERROR_EXTERNAL;
     int ret = prepare_frame(source, &fp->compute_exec, f, PREP_MODE_EXTERNAL_EXPORT);
     w->timeline = f->sem_value[0];
@@ -108,7 +118,7 @@ int av_probook_export(AVFrame *src, PBWire *w, int fds[2])
 static int pb_import(AVHWFramesContext *dest, const PBWire *w, int fds[2], AVVkFrame **view)
 {
     if (dest->format != AV_PIX_FMT_VULKAN || dest->sw_format != AV_PIX_FMT_NV12 ||
-        w->version != 1 || !w->width || !w->height || w->width > w->coded_width ||
+        w->version != 2 || w->reuse || !w->width || !w->height || w->width > w->coded_width ||
         w->height > w->coded_height || w->coded_width != dest->width ||
         w->coded_height != dest->height || w->memory_type >= 32 || w->dedicated > 1 ||
         !(w->handle_types & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT) ||
@@ -230,12 +240,36 @@ int av_probook_import(AVFrame *dst, const PBWire *w, int fds[2])
         vulkan_frame_free(dest, v);
         return AVERROR(ENOMEM);
     }
+    v->internal->pb_serial = w->serial;
     dst->format = AV_PIX_FMT_VULKAN;
     dst->data[0] = (uint8_t *)v;
     dst->width = w->width;
     dst->height = w->height;
     dst->pts = w->pts;
     return 0;
+}
+
+// Only after an exact cache match. The consumer still needs an ownership
+// transfer and a fresh timeline check on every recycled decoder image.
+int av_probook_resume(AVFrame *dst, const PBWire *w)
+{
+    if (!dst->hw_frames_ctx || !dst->buf[0] || !dst->data[0] || !w->reuse ||
+        dst->width != w->width || dst->height != w->height)
+        return AVERROR(EINVAL);
+    AVHWFramesContext *dest = (AVHWFramesContext *)dst->hw_frames_ctx->data;
+    VulkanFramesPriv *to = dest->hwctx;
+    VulkanDevicePriv *dev = dest->device_ctx->hwctx;
+    AVVkFrame *v = (AVVkFrame *)dst->data[0];
+    uint64_t counter;
+    if (v->queue_family[0] != VK_QUEUE_FAMILY_EXTERNAL ||
+        v->layout[0] != VK_IMAGE_LAYOUT_GENERAL || v->internal->pb_serial != w->serial ||
+        w->timeline <= v->sem_value[0] || w->timeline > UINT64_MAX - 4 ||
+        dev->vkctx.vkfn.GetSemaphoreCounterValue(dev->p.act_dev, v->sem[0], &counter) != VK_SUCCESS ||
+        counter != w->timeline)
+        return AVERROR(EINVAL);
+    v->sem_value[0] = counter;
+    dst->pts = w->pts;
+    return prepare_frame(dest, &to->compute_exec, v, PREP_MODE_EXTERNAL_IMPORT);
 }
 
 int av_probook_release(AVFrame *dst, uint64_t *timeline)
@@ -310,7 +344,7 @@ static int pb_external(AVHWFramesContext *source, AVFrame *dst, const AVFrame *s
     AVVkFrame *f = (AVVkFrame *)src->data[0], *v;
     PBWire w;
     int fds[2];
-    int ret = av_probook_export((AVFrame *)src, &w, fds);
+    int ret = av_probook_export((AVFrame *)src, &w, fds, NULL);
     if (ret >= 0) {
         ret = pb_import(dest, &w, fds, &v);
         if (ret < 0 && prepare_frame(source, &fp->compute_exec, f, PREP_MODE_EXTERNAL_IMPORT) < 0)

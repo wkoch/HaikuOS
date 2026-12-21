@@ -1,6 +1,6 @@
 # Como o ProBook distribui o trabalho de vídeo
 
-O controle de 0.25.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
+O controle de 0.26.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
 
 ## Escolha por fluxo
 
@@ -50,4 +50,4 @@ Os percentis de intervalo em JavaScript medem as chamadas de `requestVideoFrameC
 
 Com `--metrics --webrender`, cada clipe passa por cópia, exportação direta, exportação direta e cópia. Cada passagem abre um perfil temporário novo. O campo `trial` identifica a dupla de comparação. A primeira notificação com tempo do vídeo de pelo menos um segundo define `startup_ms`. Os contadores `startup_frames` e `startup_dropped` incluem essa notificação. Os campos `steady_frames` e `steady_dropped` registram a diferença até o fim. O campo `steady_p99_ms` mede o intervalo de notificações nessa segunda parte. A divisão ajuda a localizar as pausas, sem atribuir uma causa a elas.
 
-Para reproduzir o resumo a partir de um relatório da versão 0.25.0, execute `python3 tools/efficiency.py docs/firefox-0.25.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.
+Para reproduzir o resumo a partir de um relatório da versão 0.26.0, execute `python3 tools/efficiency.py docs/firefox-0.26.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.

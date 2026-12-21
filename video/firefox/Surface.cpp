@@ -199,17 +199,57 @@ void CheckPixels(AVFrame& mapped)
     puts("");
 }
 
-void Submit(int channel, AVFrame& frame, unsigned index)
+// Linux benchmark only. Both processes inherit the same environment.
+bool CacheEnabled()
+{
+#ifdef __HAIKU__
+    return true;
+#else
+    static const bool enabled = !getenv("PROBOOK_SURFACE_FRESH");
+    return enabled;
+#endif
+}
+
+struct Slots {
+    PBWire description[PB_SLOTS]{};
+    AVFrame* views[PB_SLOTS]{};
+    int width{}, height{};
+
+    Slots() = default;
+    Slots(const Slots&) = delete;
+    Slots& operator=(const Slots&) = delete;
+    ~Slots() { Reset(); }
+    void Reset()
+    {
+        for (auto& view : views) av_frame_free(&view);
+        memset(description, 0, sizeof(description));
+    }
+    void Resize(int w, int h)
+    {
+        if (w != width || h != height) {
+            Reset();
+            width = w;
+            height = h;
+        }
+    }
+};
+
+void Submit(int channel, AVFrame& frame, unsigned index, Slots& slots)
 {
     transport::Handles handles;
     PBWire wire;
-    IPC_CHECK(av_probook_export(&frame, &wire, handles.fd) >= 0);
+    IPC_CHECK(frame.hw_frames_ctx);
+    auto* source = reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data);
+    slots.Resize(source->width, source->height);
+    IPC_CHECK(av_probook_export(&frame, &wire, handles.fd, slots.description) >= 0);
     wire.index = index;
     transport::Send(channel, wire, handles);
     transport::Ack ack{};
     transport::Transfer(channel, &ack, sizeof(ack), false);
     IPC_CHECK(ack.index == index && ack.timeline > wire.timeline &&
         av_probook_reclaim(&frame, ack.timeline) >= 0);
+    if (CacheEnabled() && pb_cacheable(&wire))
+        slots.description[wire.serial % PB_SLOTS] = wire;
 }
 
 void CreateAvDevice(AVBufferRef** device)
@@ -233,16 +273,34 @@ void Consume(int channel, bool verify)
     SurfaceConsumer consumer;
     auto* hw = reinterpret_cast<AVHWDeviceContext*>(external.device->data);
     if (!verify) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
-    unsigned index = 0;
+    Slots slots;
+    unsigned index = 0, reused = 0;
     for (;;) {
         PBWire wire;
         transport::Handles handles;
         if (!transport::Receive(channel, wire, handles)) break;
-        IPC_CHECK(wire.version == 1 && wire.index == index &&
+        IPC_CHECK(wire.version == 2 && wire.serial && wire.index == index &&
             wire.coded_width <= 8192 && wire.coded_height <= 8192);
-        external.Prepare(wire.coded_width, wire.coded_height);
-        IPC_CHECK(av_probook_import(external.view, &wire, handles.fd) >= 0);
-        auto& frame = *external.view;
+        slots.Resize(wire.coded_width, wire.coded_height);
+        const auto slot = wire.serial % PB_SLOTS;
+        const bool retain = CacheEnabled() && pb_cacheable(&wire);
+        AVFrame*& cached = slots.views[slot];
+        if (wire.reuse) {
+            IPC_CHECK(retain && cached && pb_matches(&slots.description[slot], &wire));
+            IPC_CHECK(av_probook_resume(cached, &wire) >= 0);
+            ++reused;
+        } else {
+            if (retain) av_frame_free(&cached);
+            external.Prepare(wire.coded_width, wire.coded_height);
+            IPC_CHECK(av_probook_import(external.view, &wire, handles.fd) >= 0);
+            if (retain) {
+                cached = av_frame_alloc();
+                IPC_CHECK(cached);
+                av_frame_move_ref(cached, external.view);
+                slots.description[slot] = wire;
+            }
+        }
+        auto& frame = retain ? *cached : *external.view;
         if (!verify) consumer.Display(frame, index);
         printf("%lld %dx%d", (long long)frame.pts, frame.width, frame.height);
         if (verify) {
@@ -251,10 +309,12 @@ void Consume(int channel, bool verify)
         } else putchar('\n');
         transport::Ack ack{index++, 0};
         IPC_CHECK(av_probook_release(&frame, &ack.timeline) >= 0);
-        av_frame_unref(external.view);
+        if (!retain) av_frame_unref(external.view);
         transport::Transfer(channel, &ack, sizeof(ack), true);
     }
     IPC_CHECK(index > 0);
+    fprintf(stderr, "surface_cache frames=%u imports=%u reuse=%u descriptors=%u\n",
+        index, index-reused, reused, 2*(index-reused));
 }
 
 void Play(const char* name, bool shared, bool verify, int channel = -1)
@@ -295,11 +355,12 @@ void Play(const char* name, bool shared, bool verify, int channel = -1)
     SurfaceConsumer consumer;
     if (!verify && channel < 0) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
     unsigned index = 0;
+    Slots slots;
     auto receive = [&] {
         int ret;
         while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
             if (channel >= 0) {
-                Submit(channel, *frame, index++);
+                Submit(channel, *frame, index++, slots);
                 av_frame_unref(frame);
                 continue;
             }

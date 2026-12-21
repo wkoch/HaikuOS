@@ -274,3 +274,17 @@ A biblioteca reconstrói o perfil de vídeo no consumidor. Confere o dispositivo
 No caminho normal, nenhuma etapa do aplicativo lê os pixels na CPU. Em outra execução, o consumidor baixa cada quadro e calcula uma assinatura das três componentes visíveis para comparação com a referência por software. O protocolo ainda não usa o IPC do Gecko. Para apresentar no Firefox do Haiku faltam integrar o envio ao decodificador, importar as texturas no WebRender e manter o retorno por software se a GPU falhar.
 
 O [patch da janela](../video/firefox/haiku-compositor.patch) também limita o redesenho de áreas expostas enquanto o SWGL escreve. Acumula os retângulos visíveis e junta essas regiões aos danos do quadro seguinte antes de sincronizar com o servidor gráfico. Preserva o redesenho integral no redimensionamento, na exposição completa e acima de 32 retângulos pendentes. O ensaio compila a classe do porte com esse patch. A imagem ainda conserva o libxul do HaikuPorts.
+
+## Reutilização de superfícies em 0.26.0
+
+O [apresentador](../video/firefox/Surface.cpp) mantém até oito importações no consumidor. A primeira entrega de uma alocação leva os descritores da memória e do semáforo. Nas entregas seguintes da mesma alocação, o produtor envia apenas metadados. A [biblioteca privada](../video/firefox/ProBookExternal.h) atribui um número a cada alocação do decodificador. Reutilizar um endereço, um descritor ou a mesma posição no cache não basta para identificar a imagem.
+
+As duas pontas verificam os dados estáveis do [protocolo](../video/firefox/ProBookWire.h). O consumidor confere o contador de sincronização no dispositivo a cada uso. Ele só confirma a entrega depois de liberar a imagem para o produtor. A troca de tamanho codificado esvazia as referências. Se a alocação superar 8 MiB, a entrega continua com os dois descritores a cada quadro. O limite de 64 MiB vale para as alocações referenciadas pelo cache. O decodificador, o compositor e o driver podem manter recursos adicionais.
+
+## Recuperação do WebRender em 0.26.0
+
+O [patch do SWGL](../video/firefox/haiku-swgl.patch) complementa o [patch da janela](../video/firefox/haiku-compositor.patch). O caminho de software do Firefox tenta escrever no bitmap da janela por meio de `LockBits`. Se uma tentativa falha, pode desenhar em uma superfície temporária e copiar as regiões alteradas. O Firefox 161 condicionava novas tentativas à ausência dessa superfície. A janela podia continuar fazendo essa cópia indefinidamente.
+
+No Haiku, o compositor agora tenta obter acesso direto a cada quadro. Se conseguir, descarta a superfície temporária e libera os pixels pelo método correspondente quando termina de desenhar. Se o alvo continuar inacessível, pode reutilizar a superfície temporária. O patch também solicita um quadro completo depois de falha de mapeamento, cancelamento de desenho, redimensionamento ou retomada.
+
+O [ensaio](../tests/swgl.cpp) usa os métodos do código do Firefox com substitutos para a janela, o alvo de desenho e a rasterização. Para comparar as duas configurações, execute `python3 tools/check_compositor.py --firefox /caminho/firefox-161.0` com os fontes extraídos. A montagem do laboratório usa o mesmo arquivo de fontes do FFVPX e executa a variante Haiku no QEMU. A integração no pacote do navegador ainda requer recompilar o libxul.

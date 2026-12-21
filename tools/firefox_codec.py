@@ -1,6 +1,7 @@
 """Private FFmpeg for the native Haiku Firefox. No system-wide codec changes."""
 from pathlib import Path
 import os
+import re
 import json
 import shutil
 import subprocess
@@ -128,6 +129,7 @@ def present_surface(folder, codec, packets, reference):
     libraries = os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
     env = dict(os.environ, LD_LIBRARY_PATH=libraries,
                PROBOOK_VIDEO_TRACE='1')
+    env.pop('PROBOOK_SURFACE_FRESH', None)
     for mode in ([], ['--shared'], ['--verify-shared'], ['--ipc'], ['--verify-ipc']):
         result = subprocess.run([folder/'surface', codec, *mode], input=packets, cwd=folder,
                                 capture_output=True, env=env, timeout=90)
@@ -138,6 +140,17 @@ def present_surface(folder, codec, packets, reference):
                 b'probook_output' in result.stderr or result.stdout.decode().splitlines() != expected):
             raise ValueError(f'Falha Vulkan {codec} {mode} rc={result.returncode} ' +
                              result.stderr.decode()[-700:] + result.stdout.decode()[:150])
+        if mode in (['--ipc'], ['--verify-ipc']):
+            matches = re.findall(rb'^surface_cache frames=(\d+) imports=(\d+) reuse=(\d+) descriptors=(\d+)$',
+                                 result.stderr, re.M)
+            if len(matches) != 1:
+                raise ValueError('Sem contagem de importações entre processos')
+            frames, imports, reuse, descriptors = map(int, matches[0])
+            if (frames != len(reference) or imports + reuse != frames or descriptors != imports*2 or
+                    not imports or not reuse):
+                raise ValueError(f'Contadores de importação inválidos para {codec} {mode}')
+            if not verify:
+                print(f'{codec} IPC, {imports} importações, {reuse} reutilizações, {descriptors} descritores')
     print(f'{codec} {len(reference)} superfícies apresentadas com um e dois dispositivos Vulkan, inclusive entre processos, '
           'pixels importados conferidos em passagem separada', flush=True)
 
@@ -185,6 +198,51 @@ def compare(folder, codec, path, surfaces=False):
         present_surface(folder, codec, (folder/'packets').read_bytes(), reference)
     print(f'{codec} 300/300 quadros e tempos conferem após a transferência para o Firefox',flush=True)
 
+
+
+def measure_ipc(folder):
+    """Wall time and child CPU, including both devices and the compositor."""
+    import resource
+    import statistics
+    import time
+
+    def cpu_ms():
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return 1000*(usage.ru_utime + usage.ru_stime)
+
+    env = dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec'), PROBOOK_VIDEO_TRACE='1')
+    timings = [[], []]
+    reference = None
+    for trial in range(7):
+        for cached in ((0,1) if trial % 2 == 0 else (1,0)):
+            if cached:
+                env.pop('PROBOOK_SURFACE_FRESH', None)
+            else:
+                env['PROBOOK_SURFACE_FRESH'] = '1'
+            with (folder/'packets').open('rb') as packets:
+                before = cpu_ms()
+                start = time.monotonic()
+                run = subprocess.run([folder/'surface','vp9','--ipc'], stdin=packets, env=env,
+                                     cwd=folder, capture_output=True, text=True, timeout=90, check=True)
+                elapsed = 1000*(time.monotonic()-start)
+                active = cpu_ms()-before
+            if reference is None:
+                reference = run.stdout
+            rows = re.findall(r'^surface_cache frames=300 imports=(\d+) reuse=(\d+) descriptors=(\d+)$',
+                              run.stderr, re.M)
+            if (len(rows) != 1 or run.stdout != reference or len(run.stdout.splitlines()) != 300 or
+                    'Validation Error' in run.stderr or 'probook_transfer' in run.stderr):
+                raise ValueError('Apresentação IPC incompleta')
+            imports, reuse, fds = map(int, rows[0])
+            if imports+reuse != 300 or not imports or fds != 2*imports or bool(cached) != bool(reuse):
+                raise ValueError('Contadores de reutilização incorretos')
+            if trial:
+                timings[cached].append((active, elapsed, imports))
+    for name, samples in zip(('fresh','cache'), timings):
+        cpu, wall, imports = (statistics.median(v) for v in zip(*samples))
+        print(f'VP9 IPC {name}, 6 passagens, medianas CPU {cpu:.1f} ms, '
+              f'tempo {wall:.1f} ms, importações {imports:g}', flush=True)
+    return timings
 
 
 def measure_transfer(folder):
@@ -312,6 +370,8 @@ if __name__ == '__main__':
     parser.add_argument("--firefox", metavar="EXE", help="Testar reprodução no Firefox Linux")
     parser.add_argument("--ffvpx", action="store_true",
                         help="Recompilar FFVPX em cópia temporária do Firefox e exigir VP9 Vulkan")
+    parser.add_argument("--measure-ipc", action="store_true",
+                        help="Comparar VP9 entre processos com e sem reutilização em Linux")
     parser.add_argument("--measure-transfer", action="store_true",
                         help="Comparar tempo de CPU na transferência VP9 em Linux")
     parser.add_argument("--surfaces", action="store_true",
@@ -320,6 +380,8 @@ if __name__ == '__main__':
                         help="Comparar exportação direta e cópia DRM no Firefox Linux com Weston")
     parser.add_argument("--metrics", type=Path, help="Salvar métricas por clipe em JSON")
     args = parser.parse_args()
+    if args.measure_ipc:
+        args.surfaces = True
     if args.metrics and not args.firefox:
         parser.error("--metrics requer --firefox")
     metrics = [] if args.metrics else None
@@ -359,6 +421,8 @@ if __name__ == '__main__':
         for file in video_samples.generate(folder,include_hevc=True):
             if file.stem != 'av1':
                 compare(folder,file.stem,file,args.surfaces)
+                if args.measure_ipc and file.stem == 'vp9':
+                    measure_ipc(folder)
                 if args.measure_transfer and file.stem == 'vp9':
                     measure_transfer(folder)
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):

@@ -26,8 +26,8 @@ class Efficiency(unittest.TestCase):
                             '-Wall','-Wextra','-Werror','-O1','-fsanitize=address,undefined',
                             '-fno-sanitize-recover=all','tests/surface_ipc.cpp','-o',exe],check=True)
             result = subprocess.run([exe],check=True, capture_output=True, timeout=30)
-            self.assertEqual(result.stdout, b'surface_ipc messages=64 descriptors=128 split=32\n')
-            self.assertEqual(result.stderr.count(b'Surface IPC failed'), 4)
+            self.assertEqual(result.stdout, b'surface_ipc messages=128 descriptors=128 split=32 reuse=64\n')
+            self.assertEqual(result.stderr.count(b'Surface IPC failed'), 6)
 
     def test_playback_phases(self):
         report = dict(ms=5000, total=300, dropped=5, steady_p99_ms=20)

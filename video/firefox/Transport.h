@@ -59,6 +59,11 @@ inline void Transfer(int channel, void* buffer, size_t size, bool write)
 
 inline void Send(int channel, PBWire& wire, const Handles& handles, bool split = false)
 {
+    if (wire.reuse) {
+        IPC_CHECK(handles.fd[0] < 0 && handles.fd[1] < 0 && pb_cacheable(&wire));
+        Transfer(channel, &wire, sizeof(wire), true);
+        return;
+    }
     alignas(cmsghdr) unsigned char control[CMSG_SPACE(2*sizeof(int))]{};
     iovec io = {&wire, split ? size_t(1) : sizeof(wire)};
     msghdr msg{};
@@ -104,8 +109,10 @@ inline bool Receive(int channel, PBWire& wire, Handles& handles)
             ++count;
         }
     }
-    IPC_CHECK(count == 2 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)));
+    IPC_CHECK(!(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)));
     Transfer(channel, reinterpret_cast<unsigned char*>(&wire)+n, sizeof(wire)-n, false);
+    IPC_CHECK((!wire.reuse && count == 2) ||
+        (wire.reuse == 1 && count == 0 && pb_cacheable(&wire)));
     return true;
 }
 
@@ -147,33 +154,45 @@ int Run(Producer produce, Consumer consume)
 inline int SelfTest()
 {
     int rc = Run([](int channel) {
-        for (unsigned i = 0; i < 64; ++i) {
+        for (unsigned i = 0; i < 128; ++i) {
             PBWire wire{};
             wire.index = i;
             wire.timeline = (1ULL << 40) + i;
             Handles h;
-            h.fd[0] = open("/dev/null", O_RDONLY);
-            h.fd[1] = open("/dev/zero", O_RDONLY);
-            Send(channel, wire, h, i % 2 != 0);
+            wire.serial = 1 + i/2;
+            wire.size = PB_SLOT_BYTES;
+            wire.reuse = i % 2;
+            if (!wire.reuse) {
+                h.fd[0] = open("/dev/null", O_RDONLY);
+                h.fd[1] = open("/dev/zero", O_RDONLY);
+            }
+            Send(channel, wire, h, i % 4 == 2);
             Ack ack{};
             Transfer(channel, &ack, sizeof(ack), false);
             IPC_CHECK(ack.index == i && ack.timeline == wire.timeline + 1);
         }
     }, [](int channel) {
         unsigned i = 0;
+        PBWire previous{};
         for (;;) {
             PBWire wire;
             Handles h;
             if (!Receive(channel, wire, h)) break;
             char c = 1;
-            IPC_CHECK(wire.index == i && read(h.fd[0], &c, 1) == 0 &&
-                      read(h.fd[1], &c, 1) == 1 && c == 0);
+            IPC_CHECK(wire.index == i && wire.reuse == i % 2);
+            if (wire.reuse) {
+                IPC_CHECK(pb_matches(&previous, &wire) && wire.timeline > previous.timeline &&
+                    h.fd[0] < 0 && h.fd[1] < 0);
+            } else {
+                IPC_CHECK(read(h.fd[0], &c, 1) == 0 && read(h.fd[1], &c, 1) == 1 && c == 0);
+                previous = wire;
+            }
             Ack ack{i++, wire.timeline + 1};
             Transfer(channel, &ack, sizeof(ack), true);
         }
-        IPC_CHECK(i == 64);
+        IPC_CHECK(i == 128);
     });
-    if (!rc) puts("surface_ipc messages=64 descriptors=128 split=32");
+    if (!rc) puts("surface_ipc messages=128 descriptors=128 split=32 reuse=64");
     return rc;
 }
 } // namespace transport

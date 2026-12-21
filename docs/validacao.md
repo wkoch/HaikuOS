@@ -216,9 +216,31 @@ O tempo de CPU estimado caiu 14,4% no par sem janela e a potência média da pla
 
 **Haiku em QEMU.** As duas variantes beta 6 iniciaram por USB e NVMe. A captura de áudio sintético passou em 39 janelas. No laboratório hrev60317, o teste entre processos transferiu 128 descritores em 64 mensagens, incluindo 32 fragmentadas. Os nove ensaios de apresentação sem Radeon retornaram indisponibilidade. O Firefox 161 reproduziu H.264, HEVC, VP9, VP8, AV1 e novamente H.264 por software. Em uma repetição, o registro do HEVC identificou 59 de 60 quadros apesar dos 60 contados pela página. A coleta passou a conferir os marcadores dos três codecs no fim da execução, inclusive quando há outras mensagens na mesma linha. A exigência de 60 quadros por clipe foi mantida. A nova execução registrou 120 quadros H.264, 60 HEVC e 60 VP9. A página informou quatro descartes no primeiro H.264 e nenhum nos cinco clipes seguintes. A origem da divergência anterior permanece incerta.
 
+## Resultados de 0.26.0
+
+**Apresentador Vulkan em dois processos, Linux e Radeon Navi 48.** As assinaturas dos pixels e os tempos de apresentação dos 1.080 quadros conferiram com a referência em software. O teste com a camada de validação Vulkan repetiu os clipes, incluindo as trocas de resolução. A conferência dos pixels ocorreu em uma execução separada da apresentação.
+
+| Vídeo | Quadros | Importações novas | Reutilizações | Descritores enviados |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 Full HD | 300 | 6 | 294 | 12 |
+| HEVC Full HD | 300 | 7 | 293 | 14 |
+| VP9 Full HD | 300 | 5 | 295 | 10 |
+| VP9 em seis segmentos | 180 | 24 | 156 | 48 |
+| Total | 1.080 | 42 | 1.038 | 84 |
+
+Nos [seis pares de medições](ipc-0.26.0.json) com VP9 Full HD, a mediana de CPU dos dois processos caiu de 85,9 para 78,7 ms por 300 quadros. A mediana de tempo decorrido caiu de 594,0 para 579,2 ms. Uma segunda rodada de seis pares com compilação limpa confirmou a direção do ganho. A CPU caiu de 83,9 para 77,2 ms e o tempo decorrido caiu de 593,8 para 581,9 ms. O [teste](../video/README.md#exportação-direta-no-firefox-em-linux) apresenta os quadros sem o relógio de reprodução do navegador. Os 84 descritores, antes 2.160, medem trabalho de comunicação. Essa contagem não mede bytes de vídeo transportados pela RAM.
+
+**Gecko e WebRender.** No teste dos métodos de renderização do Firefox 161, uma falha de acesso direto no primeiro quadro levou a 300 cópias em 300 quadros no controle e uma cópia com o [patch do SWGL](graficos.md#recuperação-do-webrender-em-0260). O resultado do patch se repetiu no Haiku em QEMU. A janela, o alvo de desenho e a rasterização são simulados nesse teste. O teste separado da janela com o app_server passou nos 64 quadros. Nenhum desses dois ensaios executa um libxul recompilado.
+
+**Firefox 162 em Linux.** Na [rodada desta versão](firefox-0.26.0.json), o navegador sem janela consumiu 840,7 ms de CPU por segundo em software e 705,7 ms/s com a rota adaptativa. Ambas completaram 900 quadros sem descartes. A potência média da placa foi de 26,27 e 26,51 W, respectivamente. No WebRender com janela, a exportação direta descartou 21 de 2.160 quadros e a cópia descartou 41. O resultado relativo se inverteu desde a 0.25.0. O navegador em Linux usa sua própria implementação de DMA-BUF, independente do cache do apresentador. Mantivemos o teste em perfil temporário. As cargas simultâneas e os sensores da placa inteira limitam a comparação.
+
+**Entrada e áudio.** O simulador passou nas 512 entregas de relatórios entre consumidores, nos 128 casos de aborto ou leitura tardia e nas 1.024 sequências de nove toques. As duas variantes beta 6 iniciaram por USB e NVMe em QEMU. A gravação sintética passou em 39 janelas. Os testes não confirmam o comportamento do touchpad, da tela e do microfone no HP.
+
+**Laboratório do Haiku em QEMU.** No hrev60317, o transporte local completou 128 mensagens. Metade levou descritores e outra metade reutilizou as referências simuladas. O aplicativo detectou corretamente a ausência de GPU física. O Firefox 161 usou software para os seis clipes, com cinco descartes no primeiro H.264 e zero nos cinco clipes seguintes. O teste gráfico também confirmou a leitura dos pixels finais pela página.
+
 ## Quando migrar para o SSD
 
-**A versão 0.25.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.26.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

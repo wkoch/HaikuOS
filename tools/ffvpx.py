@@ -48,7 +48,9 @@ def build(work, cache, fetch, log, libs, sdk=None):
     config = media/'libdav1d'
     parts = ['media/ffvpx','media/libdav1d','media/libopus/include','media/libogg/include',
              'media/libvorbis/include','third_party/aom/aom','third_party/dav1d']
-    if not sdk:
+    if sdk:
+        parts.extend('gfx/webrender_bindings/RenderCompositorSWGL.'+ext for ext in ('h', 'cpp'))
+    else:
         parts.append('media/libvpx/libvpx/vpx')
     subprocess.run(['tar','-xf',fetch(cache,*FIREFOX),'-C',work,
                     *['firefox-161.0/'+part for part in parts]],check=True)

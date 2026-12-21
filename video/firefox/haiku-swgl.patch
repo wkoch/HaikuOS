@@ -1,0 +1,103 @@
+--- a/gfx/webrender_bindings/RenderCompositorSWGL.cpp
++++ b/gfx/webrender_bindings/RenderCompositorSWGL.cpp
+@@ -56,7 +56,7 @@
+
+ bool RenderCompositorSWGL::BeginFrame() {
+   mRenderWidgetSize = Some(mWidget->GetClientSize());
+-#ifdef MOZ_WIDGET_GTK
++#if defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_HAIKU)
+   if (mLastRenderWidgetSize != mRenderWidgetSize.value()) {
+     mLastRenderWidgetSize = mRenderWidgetSize.value();
+     mRequestFullRender = true;
+@@ -76,6 +76,9 @@
+   MOZ_ASSERT(!mDT);
+   mDT = mWidget->StartRemoteDrawingInRegion(mDirtyRegion);
+   if (!mDT) {
++#ifdef MOZ_WIDGET_HAIKU
++    mRequestFullRender = true;
++#endif
+     gfxCriticalNoteOnce
+         << "RenderCompositorSWGL failed mapping default framebuffer, no dt";
+     return false;
+@@ -87,7 +90,14 @@
+   gfx::IntSize size;
+   int32_t stride = 0;
+   gfx::SurfaceFormat format = gfx::SurfaceFormat::UNKNOWN;
+-  if (!mSurface && mDT->LockBits(&data, &size, &stride, &format) &&
++  // A Haiku window supplies a fresh draw target each frame. One temporary
++  // LockBits failure must not force CopySurface for the rest of the window.
++#ifdef MOZ_WIDGET_HAIKU
++  const bool tryDirect = true;
++#else
++  const bool tryDirect = !mSurface;
++#endif
++  if (tryDirect && mDT->LockBits(&data, &size, &stride, &format) &&
+       (format != gfx::SurfaceFormat::B8G8R8A8 &&
+        format != gfx::SurfaceFormat::B8G8R8X8)) {
+     // We tried to lock the DT and it succeeded, but the size or format
+@@ -98,6 +108,10 @@
+   LayoutDeviceIntRect bounds = mDirtyRegion.GetBounds();
+   // If locking succeeded above, just use that.
+   if (data) {
++#ifdef MOZ_WIDGET_HAIKU
++    // CommitMappedBuffer uses mSurface to distinguish Map from LockBits.
++    mSurface = nullptr;
++#endif
+     mMappedData = data;
+     mMappedStride = stride;
+     // Disambiguate whether the widget's draw target has its origin at zero or
+@@ -127,6 +141,9 @@
+     }
+     gfx::DataSourceSurface::MappedSurface map = {nullptr, 0};
+     if (!mSurface || !mSurface->Map(gfx::DataSourceSurface::READ_WRITE, &map)) {
++#ifdef MOZ_WIDGET_HAIKU
++      mRequestFullRender = true;
++#endif
+       // We failed mapping the data surface, so need to cancel the frame.
+       mWidget->EndRemoteDrawingInRegion(mDT, mDirtyRegion);
+       ClearMappedBuffer();
+@@ -245,6 +262,10 @@
+ }
+
+ void RenderCompositorSWGL::CancelFrame() {
++#ifdef MOZ_WIDGET_HAIKU
++  // A direct draw may already have modified part of the persistent bitmap.
++  if (mDT) mRequestFullRender = true;
++#endif
+   CommitMappedBuffer(false);
+   mRenderWidgetSize = Nothing();
+ }
+@@ -264,8 +285,8 @@
+ #if defined(MOZ_WIDGET_ANDROID)
+   // XXX Add partial present support.
+   return true;
+-#elif defined(MOZ_WIDGET_GTK)
+-  // We're requested to do full render after Resume() on Wayland.
++#elif defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_HAIKU)
++  // Request a complete frame after resize, resume or a lost target.
+   if (mRequestFullRender) {
+     mRequestFullRender = false;
+     return true;
+@@ -279,7 +300,7 @@
+ void RenderCompositorSWGL::Pause() {}
+
+ bool RenderCompositorSWGL::Resume() {
+-#ifdef MOZ_WIDGET_GTK
++#if defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_HAIKU)
+   mRequestFullRender = true;
+ #endif
+   return true;
+--- a/gfx/webrender_bindings/RenderCompositorSWGL.h
++++ b/gfx/webrender_bindings/RenderCompositorSWGL.h
+@@ -67,9 +67,8 @@
+   RefPtr<gfx::DataSourceSurface> mSurface;
+   uint8_t* mMappedData = nullptr;
+   int32_t mMappedStride = 0;
+-#ifdef MOZ_WIDGET_GTK
+-  // On Wayland we need to request full render if widget size is changed
+-  // because SW rendering backend reallocates and clears target surface.
++#if defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_HAIKU)
++  // These widgets may reallocate the target on resize.
+   LayoutDeviceIntSize mLastRenderWidgetSize;
+   bool mRequestFullRender = false;
+ #endif

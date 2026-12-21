@@ -205,3 +205,9 @@ O novo comando de leitura usa um identificador de versão próprio para manter o
 O controlador AMDI0010 podia aceitar bytes de uma leitura já vencida quando a rotina voltava de uma espera ou quando a fila permanecia abastecida. A [leitura](../native/ProBookRead.h) confere o prazo antes de emitir outro lote e antes de consumir os dados. A [espera](../native/ProBookRx.h) também verifica se houve aborto entre o registro da espera e a habilitação da interrupção de recepção. Assim evita dormir à espera de dados que já não podem chegar.
 
 O [simulador](../tests/pch_sim.cpp) rejeitou 128 casos de aborto ou retorno tardio nas duas bases do Haiku. Também passaram os 256 cenários anteriores de recepção, interrupção perdida, aborto e bloqueio. Esses ensaios não medem o tempo de resposta do touchpad físico.
+
+## Notificação do ELAN em 0.26.0
+
+O touchpad e a tela compartilham o código de leitura HID. Um consumidor pode receber um relatório destinado a outro identificador do mesmo dispositivo. O código anterior notificava o destinatário assim que inseria o pacote na fila. Se o destinatário rodasse logo em outro núcleo, ainda poderia encontrar o bloqueio de transferência ocupado e esperar mais 3 ms.
+
+O [patch de notificação](../patches/0012-elan-notify.patch) devolve o destinatário ao agendador. O agendador libera o bloqueio antes de acordá-lo e evita a notificação quando ele próprio já retirou o pacote. O [simulador](../tests/wait_sim.cpp) exercita essa ordem em 512 entregas entre consumidores, com uma leitura de barramento por pacote e sem espera de repetição. Os testes de repouso e de interrupção continuam valendo. A correção elimina essa oportunidade de atraso. As travadas de cerca de um segundo observadas no notebook continuam sem causa confirmada.

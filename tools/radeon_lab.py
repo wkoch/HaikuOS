@@ -315,6 +315,7 @@ def run(check_only=False):
         root = work/'cross/root'
         inputs.append(ffvpx.build(work/'mozilla',cache,fetch,output/'ffvpx-build.log',
                                    root/'boot/system/ffvpx',root))
+        check_compositor.stage_swgl(work/'video',work/'mozilla'/'firefox-161.0')
         guest(work,output,builder,image,inputs)
         guest(work,output,None,image,[])
         media.save_media([image],probook.ROOT/'radeon-lab.json',output)

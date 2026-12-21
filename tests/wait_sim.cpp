@@ -14,6 +14,7 @@ static bigtime_t now, readTime;
 static void (*onWait)();
 static bool interrupt, inject;
 static int waits;
+static int* transferLock;
 static int atomic_test_and_set(int* p, int value, int expected)
 {
     int old = *p;
@@ -42,7 +43,10 @@ struct ConditionVariableEntry {
 struct ConditionVariable {
     ConditionVariableEntry* entry = nullptr;
     void Add(ConditionVariableEntry* e) { assert(!entry); entry = e; e->owner = &entry; }
-    void NotifyAll() { if (entry) entry->notified = true; }
+    void NotifyAll() {
+        if (transferLock) assert(*transferLock == 0);
+        if (entry) entry->notified = true;
+    }
 };
 struct HIDReport;
 struct HIDDevice {
@@ -51,7 +55,7 @@ struct HIDDevice {
     bigtime_t fTransferLastschedule = 0;
     HIDReport* report = nullptr;
     status_t MaybeScheduleTransfer(HIDReport*, bigtime_t&);
-    void PollInput();
+    HIDReport* PollInput();
 };
 struct Parser {
     HIDDevice device;
@@ -67,7 +71,7 @@ struct HIDReport {
     void DoneProcessing();
     status_t WaitForReport(bigtime_t timeout=INT64_MAX, const bool* pending=nullptr);
 };
-void HIDDevice::PollInput()
+HIDReport* HIDDevice::PollInput()
 {
     ++reads;
     now += readTime;
@@ -76,9 +80,10 @@ void HIDDevice::PollInput()
         uint8 value = 7;
         bool dropped = false;
         assert(report->fPending.Push(&value, 1, dropped) && !dropped);
-        report->fConditionVariable.NotifyAll();
         fTransferLastschedule = now+4000;
+        return report;
     }
+    return nullptr;
 }
 #include "schedule.inc"
 #include "wait.inc"
@@ -161,13 +166,22 @@ int main()
     inject = true;
     puts("HID contention wakeup at 80 us, bounded timeouts OK");
 
-    // Simulate a sibling fetching our packet after queue check, before sleep.
-    ConditionVariableEntry entry;
-    r.fConditionVariable.Add(&entry);
-    bigtime_t retry = 0;
-    assert(d.MaybeScheduleTransfer(&r, retry) == B_BUSY);
-    const auto start = now;
-    d.PollInput();
-    assert(entry.Wait(B_ABSOLUTE_TIMEOUT|B_CAN_INTERRUPT, retry) == B_OK && now == start);
-    assert(d.MaybeScheduleTransfer(&r, retry) == B_OK && *r.fCurrentReport == 7);
+    // A sibling polling a different ID may receive our packet. Check the
+    // actual release/notify order, including notification before Wait().
+    HIDReport sibling(&p);
+    transferLock = &d.fTransferScheduled;
+    for (int i = 0; i < 512; ++i) {
+        ConditionVariableEntry entry;
+        r.fConditionVariable.Add(&entry);
+        bigtime_t retry = 0;
+        d.fTransferLastschedule = now;
+        const auto start = now;
+        const int reads = d.reads;
+        assert(d.MaybeScheduleTransfer(&sibling, retry) == B_BUSY);
+        assert(entry.notified && !d.fTransferScheduled);
+        assert(entry.Wait(B_ABSOLUTE_TIMEOUT|B_CAN_INTERRUPT, retry) == B_OK);
+        assert(d.MaybeScheduleTransfer(&r, retry) == B_OK && *r.fCurrentReport == 7);
+        assert(now == start && d.reads == reads+1);
+    }
+    puts("512 sibling packets delivered after unlocking, no retry or extra read");
 }

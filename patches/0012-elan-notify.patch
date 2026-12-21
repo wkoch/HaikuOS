@@ -1,0 +1,85 @@
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -214,7 +214,7 @@
+ }
+
+
+-void
++HIDReport*
+ HIDDevice::PollInput()
+ {
+ 	// Read the input stream directly. Descriptor reads still use register
+@@ -232,7 +232,7 @@
+ 	if (status != B_OK) {
+ 		atomic_add(&fErrors, 1);
+ 		fTransferLastschedule = system_time() + fRetry.Error();
+-		return;
++		return NULL;
+ 	}
+ 	fRetry.Success();
+
+@@ -243,24 +243,22 @@
+ 		fDescriptor.wMaxInputLength, fParser.UsesReportIDs(), id, payload, length);
+ 	if (result == ProBookELAN::Result::Empty) {
+ 		atomic_add(&fEmpty, 1);
+-		return;
++		return NULL;
+ 	}
+ 	HIDReport* target = fParser.FindReport(HID_REPORT_TYPE_INPUT, id);
+ 	bool dropped = false;
+ 	if (result != ProBookELAN::Result::Data || target == NULL
+ 		|| !target->fPending.Push(payload, length, dropped)) {
+ 		atomic_add(&fInvalid, 1);
+-		return;
+-	}
+-	// Another handler can have fetched this report. Wake its owner even
+-	// when the next bus read is still several milliseconds away.
+-	target->fConditionVariable.NotifyAll();
++		return NULL;
++	}
+ 	atomic_add(&fPackets, 1);
+ 	// Allow a prompt follow-up read on active devices. Preserve idle and
+ 	// transport error backoff when there is no input.
+ 	fTransferLastschedule = start + 4000;
+ 	if (dropped)
+ 		atomic_add(&fDropped, 1);
++	return target;
+ }
+
+
+@@ -274,18 +272,23 @@
+
+ 	// A different handler may have read this report while waiting for its
+ 	// own ID. The active payload remains separate until DoneProcessing().
++	HIDReport* target = NULL;
+ 	uint8* data = report->fPending.Pop();
+ 	if (data == NULL && system_time() >= fTransferLastschedule) {
+ 		// Preserve the previous idle cadence (three 3 ms waits). A valid
+ 		// packet still selects the earlier 4 ms deadline in PollInput().
+ 		fTransferLastschedule = system_time() + 9000;
+-		PollInput();
++		target = PollInput();
+ 		data = report->fPending.Pop();
+ 	}
+ 	// Copy the deadline before releasing the transfer lock.
+ 	retryAt = fTransferLastschedule;
+ 	report->fCurrentReport = data;
+ 	atomic_set(&fTransferScheduled, 0);
++	// Wake the sibling only after it can acquire the transfer lock. A
++	// premature wake can cost another 3 ms retry on a different CPU.
++	if (target != NULL && target != report)
++		target->fConditionVariable.NotifyAll();
+ 	return data != NULL ? B_OK : B_BUSY;
+ }
+
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -49,7 +49,7 @@
+ 	ProBookRetry fRetry;
+ 	int32 fLatency[8] = {};
+ 	int32 fSlowReads = 0, fMaxReadUs = 0;
+-	void PollInput();
++	HIDReport* PollInput();
+ #if 0
+ 	static	void				_TransferCallback(void *cookie,
+ 									status_t status, void *data,
