@@ -101,8 +101,8 @@
 +    ConditionVariable& condition = bus->wait_read;
      while (bytes == 0) {
          ConditionVariableEntry entry;
-@@ -46,5 +45,4 @@
-             break;
+@@ -50,5 +49,4 @@
+         }
      }
 -    condition.Unpublish();
      return bytes;

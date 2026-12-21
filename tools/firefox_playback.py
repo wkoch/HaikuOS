@@ -21,11 +21,19 @@ PAGE = b'''<!doctype html><meta charset=utf-8><video muted></video><script>
     v.src = URL.createObjectURL(await (await fetch("clip")).blob());
     const ended = new Promise((resolve, reject) => {v.onended=resolve; v.onerror=reject;});
     const sizes = [], gaps = [];
-    let last, callbacks = 0;
+    let last, callbacks = 0, startup;
+    const steady = [];
     function observe(time, frame) {
         const size = frame.width + "x" + frame.height;
         if (sizes.at(-1) !== size) sizes.push(size);
         if (last !== undefined) gaps.push(time-last);
+        // The first presented frame crossing 1s can be late. Record the
+        // actual boundary and counter, never assume exactly 60 frames.
+        if (startup) steady.push(time-last);
+        else if (frame.mediaTime >= 1) {
+            const q = v.getVideoPlaybackQuality();
+            startup = [Math.round(frame.mediaTime*1000), q.totalVideoFrames, q.droppedVideoFrames];
+        }
         last = time;
         callbacks++;
         v.requestVideoFrameCallback(observe);
@@ -40,7 +48,9 @@ PAGE = b'''<!doctype html><meta charset=utf-8><video muted></video><script>
     const q = v.getVideoPlaybackQuality();
     gaps.sort((a,b) => a-b);
     const qms = p => gaps.length ? Math.round(gaps[Math.ceil(gaps.length*p)-1]*100)/100 : null;
-    const report = {sizes,callbacks,callback_p95_ms:qms(.95),callback_p99_ms:qms(.99),width:v.videoWidth,height:v.videoHeight,ms:Math.round(1000*v.currentTime),
+    steady.sort((a,b) => a-b);
+    const steady_p99_ms = steady.length ? Math.round(steady[Math.ceil(steady.length*.99)-1]*100)/100 : null;
+    const report = {sizes,callbacks,startup,steady_p99_ms,callback_p95_ms:qms(.95),callback_p99_ms:qms(.99),width:v.videoWidth,height:v.videoHeight,ms:Math.round(1000*v.currentTime),
         checksum:pixels.reduce((h,v)=>Math.imul(h^v,16777619)>>>0,2166136261),
         total:q.totalVideoFrames, dropped:q.droppedVideoFrames,
         bright:pixels.some((x,i)=>i%4===0 && x>180), dark:pixels.some((x,i)=>i%4===0 && x<50)};
@@ -120,7 +130,7 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
 
         def do_POST(self):
             length = int(self.headers.get('Content-Length','0'))
-            if self.path != prefix+'result' or not 0 < length < 512:
+            if self.path != prefix+'result' or not 0 < length < 1024:
                 return self.send_error(400)
             result.update(json.loads(self.rfile.read(length)))
             self.send_response(204)
@@ -169,6 +179,8 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
                         process.kill()
         trace = log.read_text(errors='replace')
         dropped = validate(result, trace, 'vp9' if dimensions else clip.stem, native, dimensions, software)
+        result.update(efficiency.phases(result))
+        del result['startup']
         if not result.get('callbacks') or result.get('callback_p99_ms') is None:
             raise ValueError('Sem intervalos de apresentação do vídeo')
         route = ('direct' if direct else 'copy') if native else 'adaptive'

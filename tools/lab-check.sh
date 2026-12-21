@@ -47,12 +47,13 @@ rc=0
 probook-video --present >present.log 2>&1 || rc=$?
 test "$rc" = 77
 grep -x 'present_result unavailable' present.log
+/system/apps/Firefox/probook-surface --ipc-check
 for codec in h264 hevc vp9; do
     test -s /system/data/probook/video/"$codec"/packets
     test -s /system/data/probook/video/"$codec"/sizes
-    for mode in normal shared; do
+    for mode in normal shared ipc; do
         args=("$codec")
-        if [[ $mode == shared ]]; then args+=(--shared); fi
+        if [[ $mode != normal ]]; then args+=("--$mode"); fi
         rc=0
         /system/apps/Firefox/probook-surface "${args[@]}" >surface.log 2>&1 || rc=$?
         test "$rc" = 77
@@ -68,15 +69,19 @@ echo 'user_pref("browser.dom.window.dump.enabled",true);' >"$profile/user.js"
 PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!
 sample_pid=
+# stderr is shared with other Firefox processes. Count complete markers
+# even when unrelated output lands on the same line.
+count_frames() {
+    local codec=$1
+    grep -oF "probook_ffmpeg $codec software 640x360 yuv420p" firefox.log | wc -l || true
+}
 for step in {1..40}; do
-    frames=$(grep -cx 'probook_ffmpeg h264 software 640x360 yuv420p' firefox.log || true)
-    hevc=$(grep -cx 'probook_ffmpeg hevc software 640x360 yuv420p' firefox.log || true)
-    vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
+    frames=$(count_frames h264)
     if [[ -z $sample_pid ]] && (( frames > 0 )); then
         probook-efficiency 8 >playback.metrics &
         sample_pid=$!
     fi
-    if (( frames >= 120 && hevc >= 60 && vp9 >= 60 )); then break; fi
+    if grep -q '^probook_web clip=6 ' firefox.log; then break; fi
     sleep 1
 done
 # Allow the terminal video event, Canvas readback and QEMU screenshot.
@@ -85,15 +90,17 @@ if ! kill -0 "$pid"; then
     tail -20 firefox.log
     exit 1
 fi
-vp9=$(grep -cx 'probook_ffmpeg vp9 software 640x360 yuv420p' firefox.log || true)
 kill "$pid"
 wait "$pid" || true
 wait "$sample_pid"
+frames=$(count_frames h264)
+hevc=$(count_frames hevc)
+vp9=$(count_frames vp9)
 grep '^efficiency ' playback.metrics
 for i in {1..6}; do
     grep -E "^probook_web clip=$i total=60 dropped=[0-9]+ gaps=[1-9][0-9]* p95_us=[0-9]+ p99_us=[0-9]+$" firefox.log
 done
 echo "Firefox private FFmpeg software h264=$frames hevc=$hevc vp9=$vp9"
 (( frames >= 120 && hevc >= 60 && vp9 >= 60 ))
-if grep -q '^probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi
+if grep -q 'probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi
 echo LAB_CHECKED

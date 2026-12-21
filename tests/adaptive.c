@@ -16,8 +16,25 @@ static void calibrate(PBAdaptive *s, unsigned gpu, unsigned cpu, unsigned latenc
     assert(s->cooldown == 280);
 }
 
+static unsigned choose_with_spikes(unsigned gpu_spikes, unsigned cpu_spikes, unsigned cpu_cost)
+{
+    PBAdaptive s = {0};
+    for (int i = 0; i < 20; ++i) {
+        unsigned path = pb_plan(&s, 1920, 1080, 1984, 1024, 1024);
+        unsigned spikes = path == PB_GPU ? gpu_spikes : cpu_spikes;
+        unsigned wall = i >= 2 && (unsigned)i/2 <= spikes ? 17000 : 1000;
+        pb_observe(&s, path, wall, path == PB_GPU ? 300 : cpu_cost);
+    }
+    return s.winner;
+}
+
 int main(void)
 {
+    assert(choose_with_spikes(0, 1, 100) == PB_CPU);
+    assert(choose_with_spikes(0, 2, 100) == PB_GPU);
+    assert(choose_with_spikes(2, 0, 320) == PB_CPU);
+    assert(choose_with_spikes(2, 0, 600) == PB_GPU);
+    assert(choose_with_spikes(2, 2, 100) == PB_GPU);
     PBAdaptive s = {0};
     calibrate(&s, 300, 200, 1050);
     assert(s.winner == PB_CPU);

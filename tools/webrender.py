@@ -75,15 +75,17 @@ def weston():
 def compare(playback, executable, libraries, clip, dimensions=None, metrics=None):
     count = 30 * len(dimensions) if dimensions else 300
     results = []
-    for direct in (False, True):
+    # Reverse the order on a second pass to expose cache and load effects.
+    routes = (False, True) if metrics is None else (False, True, True, False)
+    for i, direct in enumerate(routes):
         with weston() as env:
             result, trace = playback(executable, libraries, clip, env, direct, dimensions, metrics)
         textures = verify(trace, direct, count)
         if metrics is not None:
-            metrics[-1]['texture_pairs'] = textures
+            metrics[-1].update(texture_pairs=textures, trial=1+i//2)
         route = 'exportação direta' if direct else 'cópia na GPU'
         print(f'Gecko {clip.stem} {route}, {count} importações, {textures} pares de texturas, '
-              f'{result["dropped"]} descartes', flush=True)
+              f'{result["dropped"]} descartes, {result["steady_dropped"]} após o início', flush=True)
         results.append(result['checksum'])
-    if results[0] != results[1]:
+    if len(set(results)) != 1:
         raise ValueError('A amostra final divergiu entre a cópia e a exportação direta')

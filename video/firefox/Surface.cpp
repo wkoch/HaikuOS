@@ -3,6 +3,7 @@
 // One decoder thread and one consumer submit serially on this device.
 #define PROBOOK_EXTERNAL_VIDEO
 #include "../Decode.cpp"
+#include "Transport.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/md5.h>
@@ -135,26 +136,33 @@ struct SharedFrames {
         av_buffer_unref(&device);
     }
 
-    AVFrame& Map(AVFrame& frame)
+    void Prepare(int width, int height)
     {
-        REQUIRE(frame.format == AV_PIX_FMT_VULKAN && frame.hw_frames_ctx && view);
-        auto* source = reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data);
+        REQUIRE(view && !view->hw_frames_ctx && width > 0 && height > 0 &&
+            width <= 8192 && height <= 8192);
         auto* dest = pool ? reinterpret_cast<AVHWFramesContext*>(pool->data) : nullptr;
-        if (!dest || dest->width != source->width || dest->height != source->height) {
+        if (!dest || dest->width != width || dest->height != height) {
             av_buffer_unref(&pool);
             pool = av_hwframe_ctx_alloc(device);
             REQUIRE(pool);
             dest = reinterpret_cast<AVHWFramesContext*>(pool->data);
             dest->format = AV_PIX_FMT_VULKAN;
             dest->sw_format = AV_PIX_FMT_NV12;
-            dest->width = source->width;
-            dest->height = source->height;
+            dest->width = width;
+            dest->height = height;
             static_cast<AVVulkanFramesContext*>(dest->hwctx)->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
             REQUIRE(av_hwframe_ctx_init(pool) >= 0);
         }
         view->format = AV_PIX_FMT_VULKAN;
         view->hw_frames_ctx = av_buffer_ref(pool);
         REQUIRE(view->hw_frames_ctx);
+    }
+
+    AVFrame& Map(AVFrame& frame)
+    {
+        REQUIRE(frame.format == AV_PIX_FMT_VULKAN && frame.hw_frames_ctx && view);
+        auto* source = reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data);
+        Prepare(source->width, source->height);
         int rc = av_hwframe_map(view, &frame, AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT);
         if (rc < 0) fprintf(stderr, "External mapping failed %d\n", rc);
         REQUIRE(rc >= 0 && view->data[0] && view->data[0] != frame.data[0]);
@@ -191,7 +199,65 @@ void CheckPixels(AVFrame& mapped)
     puts("");
 }
 
-void Play(const char* name, bool shared, bool verify)
+void Submit(int channel, AVFrame& frame, unsigned index)
+{
+    transport::Handles handles;
+    PBWire wire;
+    IPC_CHECK(av_probook_export(&frame, &wire, handles.fd) >= 0);
+    wire.index = index;
+    transport::Send(channel, wire, handles);
+    transport::Ack ack{};
+    transport::Transfer(channel, &ack, sizeof(ack), false);
+    IPC_CHECK(ack.index == index && ack.timeline > wire.timeline &&
+        av_probook_reclaim(&frame, ack.timeline) >= 0);
+}
+
+void CreateAvDevice(AVBufferRef** device)
+{
+    AVDictionary* opts = nullptr;
+    av_dict_set(&opts, "instance_extensions", "VK_KHR_surface+VK_EXT_headless_surface", 0);
+    av_dict_set(&opts, "device_extensions", "VK_KHR_swapchain", 0);
+    int ret = av_hwdevice_ctx_create(device, AV_HWDEVICE_TYPE_VULKAN, "AMD", opts, 0);
+    av_dict_free(&opts);
+    REQUIRE(ret >= 0);
+}
+
+void Consume(int channel, bool verify)
+{
+#ifdef __HAIKU__
+    BApplication app("application/x-vnd.probook-surface");
+    REQUIRE(app.InitCheck() == B_OK);
+#endif
+    SharedFrames external;
+    CreateAvDevice(&external.device);
+    SurfaceConsumer consumer;
+    auto* hw = reinterpret_cast<AVHWDeviceContext*>(external.device->data);
+    if (!verify) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
+    unsigned index = 0;
+    for (;;) {
+        PBWire wire;
+        transport::Handles handles;
+        if (!transport::Receive(channel, wire, handles)) break;
+        IPC_CHECK(wire.version == 1 && wire.index == index &&
+            wire.coded_width <= 8192 && wire.coded_height <= 8192);
+        external.Prepare(wire.coded_width, wire.coded_height);
+        IPC_CHECK(av_probook_import(external.view, &wire, handles.fd) >= 0);
+        auto& frame = *external.view;
+        if (!verify) consumer.Display(frame, index);
+        printf("%lld %dx%d", (long long)frame.pts, frame.width, frame.height);
+        if (verify) {
+            putchar(' ');
+            CheckPixels(frame);
+        } else putchar('\n');
+        transport::Ack ack{index++, 0};
+        IPC_CHECK(av_probook_release(&frame, &ack.timeline) >= 0);
+        av_frame_unref(external.view);
+        transport::Transfer(channel, &ack, sizeof(ack), true);
+    }
+    IPC_CHECK(index > 0);
+}
+
+void Play(const char* name, bool shared, bool verify, int channel = -1)
 {
     const AVCodec* codec = avcodec_find_decoder_by_name(name);
     REQUIRE(codec);
@@ -207,10 +273,8 @@ void Play(const char* name, bool shared, bool verify)
     FILE* input = stdin;
 #endif
     FILE* sizes = fopen("sizes", "r");
-    AVDictionary* opts = nullptr;
     Resources release;
     release.actions.emplace_back([&]{
-        av_dict_free(&opts);
         if (sizes) fclose(sizes);
         if (input && input != stdin) fclose(input);
         av_packet_free(&packet);
@@ -218,24 +282,27 @@ void Play(const char* name, bool shared, bool verify)
         avcodec_free_context(&c);
     });
     REQUIRE(c && frame && packet && sizes && input);
-    av_dict_set(&opts, "instance_extensions", "VK_KHR_surface+VK_EXT_headless_surface", 0);
-    av_dict_set(&opts, "device_extensions", "VK_KHR_swapchain", 0);
-    REQUIRE(av_hwdevice_ctx_create(&c->hw_device_ctx, AV_HWDEVICE_TYPE_VULKAN, "AMD", opts, 0) >= 0);
+    CreateAvDevice(&c->hw_device_ctx);
     c->get_format = hardware;
     c->thread_count = 1;
     REQUIRE(avcodec_open2(c, codec, nullptr) >= 0);
     auto* hw = reinterpret_cast<AVHWDeviceContext*>(c->hw_device_ctx->data);
     SharedFrames external;
     if (shared) {
-        REQUIRE(av_hwdevice_ctx_create(&external.device, AV_HWDEVICE_TYPE_VULKAN, "AMD", opts, 0) >= 0);
+        CreateAvDevice(&external.device);
         hw = reinterpret_cast<AVHWDeviceContext*>(external.device->data);
     }
     SurfaceConsumer consumer;
-    if (!verify) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
+    if (!verify && channel < 0) consumer.Attach(*static_cast<AVVulkanDeviceContext*>(hw->hwctx));
     unsigned index = 0;
     auto receive = [&] {
         int ret;
         while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
+            if (channel >= 0) {
+                Submit(channel, *frame, index++);
+                av_frame_unref(frame);
+                continue;
+            }
             auto& inputFrame = shared ? external.Map(*frame) : *frame;
             if (verify) {
                 printf("%lld %dx%d ", (long long)frame->pts, frame->width, frame->height);
@@ -273,24 +340,32 @@ void Play(const char* name, bool shared, bool verify)
         receive() == AVERROR_EOF && index > 0);
 #ifdef __HAIKU__
     REQUIRE(index == 60);
-    if (!verify) printf("surface_result %s frames=%u fifo=ok readback=0 shared=%d\n", name, index, shared);
+    if (!verify) printf("surface_result %s frames=%u fifo=ok readback=0 shared=%d ipc=%d\n", name, index, shared, channel >= 0);
 #endif
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
-    const bool verify = argc == 3 && !strcmp(argv[2], "--verify-shared");
-    const bool shared = verify || (argc == 3 && !strcmp(argv[2], "--shared"));
-    if ((!shared && argc != 2) || (strcmp(argv[1], "vp9") && strcmp(argv[1], "h264") &&
-        strcmp(argv[1], "hevc"))) return 2;
+    if (argc == 2 && !strcmp(argv[1], "--ipc-check")) return transport::SelfTest();
+    const char* mode = argc == 3 ? argv[2] : "";
+    const bool ipc = !strcmp(mode, "--ipc") || !strcmp(mode, "--verify-ipc");
+    const bool shared = !strcmp(mode, "--shared") || !strcmp(mode, "--verify-shared");
+    const bool verify = !strncmp(mode, "--verify-", 9);
+    if ((!shared && !ipc && argc != 2) || (strcmp(argv[1], "vp9") &&
+        strcmp(argv[1], "h264") && strcmp(argv[1], "hevc"))) return 2;
 #ifdef __HAIKU__
-    BApplication app("application/x-vnd.probook-surface");
-    if (app.InitCheck() != B_OK) return 1;
     if (access("/dev/dri/renderD128", F_OK)) {
         puts("surface_result unavailable");
         return 77;
     }
+#endif
+    if (ipc) return transport::Run(
+        [&](int channel) { Play(argv[1], false, verify, channel); },
+        [&](int channel) { Consume(channel, verify); });
+#ifdef __HAIKU__
+    BApplication app("application/x-vnd.probook-surface");
+    if (app.InitCheck() != B_OK) return 1;
 #endif
     try {
         Play(argv[1], shared, verify);

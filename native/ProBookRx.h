@@ -27,8 +27,10 @@ ProBookWaitForRx(pch_i2c_sim_info* bus, bigtime_t deadline, bigtime_t& interval)
         condition.Add(&entry);
         write32(mask, PCH_IC_INTR_STAT_RX_FULL);
         bytes = read32(level);
+        // An abort can arrive between the first status read and unmasking.
+        // There will be no RX_FULL to wake us in that case.
         const bigtime_t remaining = deadline - system_time();
-        if (bytes == 0 && remaining > 0) {
+        if (!bytes && remaining > 0 && !ProBookRxFailed(bus->registers)) {
             const status_t result = entry.Wait(B_RELATIVE_TIMEOUT,
                 remaining < interval ? remaining : interval);
             bytes = read32(level);
@@ -44,8 +46,10 @@ ProBookWaitForRx(pch_i2c_sim_info* bus, bigtime_t deadline, bigtime_t& interval)
             bytes = 0;
             break;
         }
-        if (remaining <= 0)
+        if (remaining <= 0 || system_time() >= deadline) {
+            bytes = 0;
             break;
+        }
     }
     condition.Unpublish();
     return bytes;

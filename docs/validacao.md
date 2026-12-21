@@ -197,9 +197,28 @@ A potência da placa aumentou enquanto o tempo de CPU diminuiu. O sensor inclui 
 
 **Haiku em QEMU.** As variantes beta 6 completaram os quatro boots por USB e NVMe. A captura do tom de 730 Hz passou em 39 janelas. O relatório coletou CPU e memória e reconheceu a ausência dos sensores. No laboratório hrev60317, o Firefox 161 utilizou software, com H.264, HEVC, VP9, VP8, AV1 e H.264 novamente. Uma única textura WebGL recebeu o quadro final de cada clipe. Os pixels da primeira e última amostras coincidiram. A página registrou quatro descartes no primeiro clipe e zero nos outros cinco. A janela de oito segundos durante a reprodução mediu 16,09% de CPU da VM. A medição não inclui uma Radeon física.
 
+## Resultados de 0.25.0
+
+**Vídeo entre processos.** Na Radeon Navi 48 do Linux, o apresentador independente importou e apresentou 300 quadros Full HD de cada codec (H.264, HEVC, VP9) e 180 de VP9 com seis segmentos de resolução variável. Os 1.080 quadros conferiram com a referência por software em outra passagem, incluindo as assinaturas dos pixels, os tamanhos e os tempos. A camada de validação Vulkan não apontou erros. O teste de apresentação dispensa o download de pixels pelo aplicativo e mantém um quadro em trânsito. Esse consumidor ainda roda fora do Firefox.
+
+**Janela do Gecko.** A classe de desenho do Firefox 161 com o patch local passou nos 300 quadros Full HD instrumentados e nos 64 quadros com o app_server em QEMU. No caso de exposição parcial, a região visível ganhou os pixels novos e o centro da janela permaneceu intacto. Não houve cópia entre bitmaps nos quadros de tamanho constante. O teste inclui os recortes nas bordas e a recuperação após falhas de alocação. O navegador distribuído mantém o libxul original.
+
+**Firefox 162 em Linux.** O [relatório da rodada final](firefox-0.25.0.json) separa os descartes até a primeira notificação a partir de um segundo de vídeo dos ocorridos depois dela. Cada clipe com WebRender passou duas vezes em cada rota, com inversão da ordem. Os clipes sem janela passaram uma vez em cada rota. As assinaturas finais coincidiram em cada comparação.
+
+| Ensaio | CPU da sessão (ms/s) | Placa (W) | Descartes iniciais | Descartes posteriores | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sem janela, software | 830,8 | 24,98 | 4/181 | 10/719 | 14/900 |
+| Sem janela, adaptativo | 710,8 | 26,74 | 0/181 | 0/719 | 0/900 |
+| WebRender, cópia na GPU | 553,9 | 27,79 | 16/420 | 3/1.740 | 19/2.160 |
+| WebRender, exportação direta | 557,9 | 27,74 | 32/420 | 4/1.740 | 36/2.160 |
+
+O tempo de CPU estimado caiu 14,4% no par sem janela e a potência média da placa subiu 1,76 W. O método não mede o gasto elétrico do sistema inteiro. No WebRender, 16 dos 17 descartes adicionais da exportação direta ocorreram no início. Na rodada preliminar foram 35 descartes contra 32 no total. A vantagem da cópia variou entre rodadas. Mantivemos a exportação direta no perfil de testes. A carga de outras tarefas no computador pode afetar o tempo de apresentação e os sensores da placa. Veja [como reproduzir e interpretar](eficiencia.md).
+
+**Haiku em QEMU.** As duas variantes beta 6 iniciaram por USB e NVMe. A captura de áudio sintético passou em 39 janelas. No laboratório hrev60317, o teste entre processos transferiu 128 descritores em 64 mensagens, incluindo 32 fragmentadas. Os nove ensaios de apresentação sem Radeon retornaram indisponibilidade. O Firefox 161 reproduziu H.264, HEVC, VP9, VP8, AV1 e novamente H.264 por software. Em uma repetição, o registro do HEVC identificou 59 de 60 quadros apesar dos 60 contados pela página. A coleta passou a conferir os marcadores dos três codecs no fim da execução, inclusive quando há outras mensagens na mesma linha. A exigência de 60 quadros por clipe foi mantida. A nova execução registrou 120 quadros H.264, 60 HEVC e 60 VP9. A página informou quatro descartes no primeiro H.264 e nenhum nos cinco clipes seguintes. A origem da divergência anterior permanece incerta.
+
 ## Quando migrar para o SSD
 
-**A versão 0.24.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.25.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

@@ -16,6 +16,29 @@ class Efficiency(unittest.TestCase):
                                 'tests/'+source,'-o',exe],check=True)
                 subprocess.run([exe],check=True)
 
+    def test_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            headers = Path(tmp)/'libavutil'
+            headers.mkdir()
+            (headers/'ProBookWire.h').symlink_to(Path('video/firefox/ProBookWire.h').resolve())
+            exe = Path(tmp)/'test'
+            subprocess.run(['g++','-std=c++17','-Ivideo/firefox','-I'+tmp,
+                            '-Wall','-Wextra','-Werror','-O1','-fsanitize=address,undefined',
+                            '-fno-sanitize-recover=all','tests/surface_ipc.cpp','-o',exe],check=True)
+            result = subprocess.run([exe],check=True, capture_output=True, timeout=30)
+            self.assertEqual(result.stdout, b'surface_ipc messages=64 descriptors=128 split=32\n')
+            self.assertEqual(result.stderr.count(b'Surface IPC failed'), 4)
+
+    def test_playback_phases(self):
+        report = dict(ms=5000, total=300, dropped=5, steady_p99_ms=20)
+        split = e.phases(dict(report, startup=[1017, 62, 4]))
+        self.assertEqual(split, dict(startup_ms=1017, startup_frames=62, startup_dropped=4,
+                                     steady_frames=238, steady_dropped=1))
+        for boundary in (None, [], [500, 25, 2], [1000, 50, 8], [1000, 300, 3],
+                         [1200, 299, 1], [5000, 250, 5], [1000, -1, 0]):
+            with self.assertRaises(ValueError):
+                e.phases(dict(report, startup=boundary))
+
     def test_sensors(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -73,3 +96,20 @@ class Efficiency(unittest.TestCase):
         self.assertEqual(validate(report, trace, software=True), 0)
         with self.assertRaises(ValueError):
             validate(report, trace.replace('software', 'vulkan', 1), software=True)
+
+    def test_paired_summary(self):
+        a = dict(clip='vp9', route='copy', total=300, dropped=5, ms=5000, checksum=66,
+                 startup_frames=60, startup_dropped=4, steady_frames=240, steady_dropped=1,
+                 sample_s=5, session_cpu_ms=3500, gpu_w=24)
+        b = dict(a, route='direct', gpu_w=None)
+        c = dict(a, trial=2, sample_s=4, session_cpu_ms=1000, gpu_w=33)
+        d = dict(c, route='direct', session_cpu_ms=None)
+        summary = e.summary([a,b,d,c])
+        self.assertEqual(summary['copy']['cpu_ms_s'],500)
+        self.assertEqual(summary['copy']['gpu_w'],28)
+        self.assertEqual(summary['direct']['steady_dropped'],2)
+        self.assertIsNone(summary['direct']['cpu_ms_s'])
+        self.assertIsNone(summary['direct']['gpu_w'])
+        for rows in ([a], [a,b,b], [a,d], [a,dict(b,checksum=0)], [a,dict(b,steady_frames=1)]):
+            with self.assertRaises(ValueError):
+                e.summary(rows)

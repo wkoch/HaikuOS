@@ -13,6 +13,22 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values)*fraction)-1]
 
 
+def phases(report):
+    startup = report.get('startup')
+    if (not isinstance(startup, list) or len(startup) != 3 or
+            any(type(v) is not int for v in startup) or
+            report.get('steady_p99_ms') is None):
+        raise ValueError('Sem amostras suficientes após o primeiro segundo')
+    boundary, frames, dropped = startup
+    remaining = report['total'] - frames
+    lost = report['dropped'] - dropped
+    if (not 1000 <= boundary < report['ms'] or not 0 <= dropped <= frames or
+            not 0 < frames < report['total'] or not 0 <= lost <= remaining):
+        raise ValueError('Contadores de apresentação inconsistentes')
+    return dict(startup_ms=boundary, startup_frames=frames, startup_dropped=dropped,
+                steady_frames=remaining, steady_dropped=lost)
+
+
 def choices(trace, count):
     rows = re.findall(r'^probook_cost (gpu|cpu) wall_us=(\d+) cpu_us=(\d+)$', trace, re.M)
     picks = re.findall(r'^probook_choice (cpu|gpu) gpu_us=\d+/\d+ cpu_us=\d+/\d+$', trace, re.M)
@@ -93,3 +109,70 @@ class PlaybackMeter:
             values = [s[field] for _,s in self.samples if field in s]
             stats[field] = round(statistics.mean(values), 2) if values else None
         return stats
+
+
+def summary(playback):
+    """Compare only paired clips. The two compositor setups are independent."""
+    groups = {}
+    for row in playback:
+        route = row['route']
+        if route not in ('software', 'adaptive', 'copy', 'direct'):
+            raise ValueError('Rota desconhecida')
+        native = route in ('copy', 'direct')
+        trial = row.get('trial', 1)
+        key = (row['clip'], native, trial)
+        pair = groups.setdefault(key, {})
+        if route in pair:
+            raise ValueError('Passagem duplicada')
+        pair[route] = row
+        if (row['startup_frames'] + row['steady_frames'] != row['total'] or
+                row['startup_dropped'] + row['steady_dropped'] != row['dropped'] or
+                not all(0 <= row[p+'_dropped'] <= row[p+'_frames'] and row[p+'_frames'] > 0
+                        for p in ('startup', 'steady'))):
+            raise ValueError('Contagem inconsistente de quadros')
+    for (_, native, _), pair in groups.items():
+        names = ('copy', 'direct') if native else ('software', 'adaptive')
+        if set(pair) != set(names):
+            raise ValueError('Falta a outra rota no par')
+        first, second = map(pair.get, names)
+        if any(first[k] != second[k] for k in ('total', 'ms', 'checksum')):
+            raise ValueError('Clipes incompatíveis na comparação')
+
+    output = {}
+    for route in ('software', 'adaptive', 'copy', 'direct'):
+        rows = [pair[route] for pair in groups.values() if route in pair]
+        if not rows:
+            continue
+        stats = {key:sum(r[key] for r in rows) for key in
+                 ('total', 'dropped', 'startup_frames', 'startup_dropped', 'steady_frames', 'steady_dropped')}
+        seconds = sum(r.get('sample_s') or 0 for r in rows)
+        stats['cpu_ms_s'] = stats['gpu_w'] = None
+        # An incomplete sensor record must never reduce the reported average.
+        if all((r.get('sample_s') or 0) > 0 for r in rows):
+            if all(r.get('session_cpu_ms') is not None for r in rows):
+                stats['cpu_ms_s'] = round(sum(r['session_cpu_ms'] for r in rows)/seconds, 1)
+            if all(r.get('gpu_w') is not None for r in rows):
+                stats['gpu_w'] = round(sum(r['gpu_w']*r['sample_s'] for r in rows)/seconds, 2)
+        output[route] = stats
+    return output
+
+
+if __name__ == '__main__':
+    import argparse
+    import json
+    parser = argparse.ArgumentParser(description='Resumo dos pares de reprodução do Firefox a partir de 0.25.0')
+    parser.add_argument('report', type=Path)
+    args = parser.parse_args()
+    try:
+        data = summary(json.loads(args.report.read_text())['playback'])
+        if not data:
+            raise ValueError('Sem clipes')
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        parser.error(f'Relatório ausente ou incompatível ({error})')
+    print('Rota          CPU ms/s   GPU W    Descartes/quadros (início, restante, total)')
+    for route, stats in data.items():
+        ratios = '  '.join(f"{stats[p+'dropped']}/{stats[p+'frames'] if p else stats['total']}"
+                           for p in ('startup_', 'steady_', ''))
+        cpu = stats['cpu_ms_s'] if stats['cpu_ms_s'] is not None else 'n/d'
+        power = stats['gpu_w'] if stats['gpu_w'] is not None else 'n/d'
+        print(f'{route:12} {cpu:>9} {power:>7}    {ratios}')

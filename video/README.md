@@ -94,7 +94,7 @@ python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --surfaces --w
 
 - `--metrics` acrescenta uma passagem por software antes da adaptativa no Firefox sem janela. Confere os pixels finais dentro de cada par. O arquivo de saída registra medidas de CPU, temporização, RAM e sensores disponíveis. Veja [como interpretar as unidades e as limitações](../docs/eficiencia.md).
 - `--webrender` abre uma sessão Wayland temporária para cada passagem e usa o executável original do Firefox. O perfil descartável ativa a decodificação Vulkan e a preferência pelo FFmpeg do sistema, que aponta para as bibliotecas locais. Alterna `media.hardware-video-decoding-vulkan.direct-export.enabled` e compara o último quadro. O [verificador](../tools/webrender.py) requer os registros detalhados de FFmpegVideo e Dmabuf no formato do Firefox 162. A ausência dos marcadores impede confirmar a rota. Um WebM adicional reúne seis segmentos VP9 sem recodificação. A página observa as dimensões via `requestVideoFrameCallback` e o teste compara a sequência com os registros do decodificador.
-- `--surfaces` testa o apresentador fora do navegador. Além do caso com um dispositivo, ele importa a memória e o semáforo de cada quadro em outro dispositivo lógico da mesma GPU. A passagem de verificação faz uma leitura separada para comparar todos os pixels visíveis com a saída por software. O ensaio inclui mudanças de resolução em VP9.
+- `--surfaces` testa o apresentador fora do navegador. Além do caso com um dispositivo, ele importa a memória e o semáforo de cada quadro em outro dispositivo lógico da mesma GPU. A passagem de verificação faz uma leitura separada para comparar todos os pixels visíveis com a saída por software. O ensaio inclui mudanças de resolução em VP9 e repete a apresentação e a verificação com o [consumidor em outro processo](../docs/graficos.md#superfícies-entre-processos-em-0250).
 
 ### Diagnósticos opcionais na imagem de laboratório
 
@@ -106,6 +106,8 @@ probook-video --present
 /system/apps/Firefox/probook-surface h264
 /system/apps/Firefox/probook-surface hevc
 /system/apps/Firefox/probook-surface vp9 --shared
+/system/apps/Firefox/probook-surface --ipc-check
+/system/apps/Firefox/probook-surface vp9 --ipc
 ```
 
 O código de saída 77 indica recurso indisponível. A indicação `readback=0` refere-se ao aplicativo. O caminho interno da apresentação no Mesa e a janela de uma página do Firefox precisam de medidas próprias.

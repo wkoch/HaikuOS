@@ -33,6 +33,7 @@ def prepare(work, cache, fetch):
     subprocess.run(['git','apply',SOURCE/'ffmpeg.patch',SOURCE/'vulkan.patch'],cwd=source,check=True)
     shutil.copyfile(SOURCE/'ProBookVulkan.h',source/'libavutil/ProBookVulkan.h')
     shutil.copyfile(SOURCE/"ProBookExternal.h",source/"libavutil/ProBookExternal.h")
+    shutil.copyfile(SOURCE/"ProBookWire.h",source/"libavutil/ProBookWire.h")
     vk.shader(source/'libavutil','split')
     vk.shader(source/'libavutil','split','byte_edges')
     shutil.copyfile(SOURCE/'ProBookAdaptive.h',source/'libavcodec/ProBookAdaptive.h')
@@ -93,6 +94,7 @@ def stage_surface(work, video):
     # Public FFmpeg headers plus the configuration generated for the guest.
     (video/'firefox').mkdir()
     shutil.copyfile(SOURCE/'Surface.cpp', video/'firefox/Surface.cpp')
+    shutil.copyfile(SOURCE/'Transport.h', video/'firefox/Transport.h')
     shutil.copyfile(work/vk.HEADERS/'include/vulkan/vulkan.h', video/'vulkan/vulkan.h')
     for lib in ('libavcodec', 'libavutil'):
         (video/lib).mkdir()
@@ -126,17 +128,17 @@ def present_surface(folder, codec, packets, reference):
     libraries = os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
     env = dict(os.environ, LD_LIBRARY_PATH=libraries,
                PROBOOK_VIDEO_TRACE='1')
-    for mode in ([], ['--shared'], ['--verify-shared']):
+    for mode in ([], ['--shared'], ['--verify-shared'], ['--ipc'], ['--verify-ipc']):
         result = subprocess.run([folder/'surface', codec, *mode], input=packets, cwd=folder,
                                 capture_output=True, env=env, timeout=90)
-        verify = mode == ['--verify-shared']
+        verify = mode in (['--verify-shared'], ['--verify-ipc'])
         expected = reference if verify else [line.rsplit(' ',1)[0] for line in reference]
         if (result.returncode or b'Validation Error' in result.stderr or
                 (not verify and b'probook_transfer' in result.stderr) or
                 b'probook_output' in result.stderr or result.stdout.decode().splitlines() != expected):
             raise ValueError(f'Falha Vulkan {codec} {mode} rc={result.returncode} ' +
                              result.stderr.decode()[-700:] + result.stdout.decode()[:150])
-    print(f'{codec} {len(reference)} superfícies apresentadas com um e dois dispositivos Vulkan, '
+    print(f'{codec} {len(reference)} superfícies apresentadas com um e dois dispositivos Vulkan, inclusive entre processos, '
           'pixels importados conferidos em passagem separada', flush=True)
 
 
@@ -340,6 +342,8 @@ if __name__ == '__main__':
         if args.surfaces:
             vk.stage(folder/'src', cache, radeon_lab.fetch)
             build_surface(folder)
+            subprocess.run([folder/'surface','--ipc-check'], timeout=30, check=True,
+                           env=dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec')))
         original = args.firefox
         if args.ffvpx:
             binary = Path(args.firefox).resolve(strict=True)

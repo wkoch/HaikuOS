@@ -96,7 +96,7 @@
  }
 
  void HaikuWindowBuffer::EndRemoteDrawingInRegion(
-@@ -99,93 +102,79 @@
+@@ -99,93 +102,95 @@
      HaikuView* aView,
      DrawTarget* aDrawTarget,
      const LayoutDeviceIntRegion& aInvalidRegion) {
@@ -154,6 +154,7 @@
 -                 copyWidth * 4);
 -        }
 -      }
++      damage.OrWith(mPendingExpose);
 +      damage.AndWith(client);
      }
 -  }
@@ -178,6 +179,7 @@
 -        }
 -      }
 -      aWindow->Unlock();
++    mPendingExpose.SetEmpty();
 +    if (damage.IsEmpty()) {
        return;
      }
@@ -221,7 +223,21 @@
 +  // The looper can expose a window while SWGL writes without holding
 +  // mRenderingLock. Defer that repaint instead of reading a partial frame.
 +  if (mDrawing) {
-+    mFullRedraw = true;
++    const BRect area = aRect & mBitmap->Bounds();
++    if (area == mBitmap->Bounds()) mFullRedraw = true;
++    if (!mFullRedraw && area.IsValid()) {
++      // BRect has inclusive floating-point bounds. Round outwards after
++      // clipping so that neither fractional edges nor the last pixel vanish.
++      int32_t x = int32_t(area.left), y = int32_t(area.top);
++      int32_t right = int32_t(area.right), bottom = int32_t(area.bottom);
++      right += area.right > right;
++      bottom += area.bottom > bottom;
++      mPendingExpose.OrWith(LayoutDeviceIntRect(
++          x, y, right - x + 1, bottom - y + 1));
++      if (mPendingExpose.GetNumRects() > 32) {
++        mFullRedraw = true;
++      }
++    }
      return;
    }
 
@@ -241,7 +257,7 @@
      aView->SetHighColor(bgColor);
 --- a/widget/haiku/HaikuWindowBuffer.h
 +++ b/widget/haiku/HaikuWindowBuffer.h
-@@ -41,8 +41,11 @@
+@@ -41,8 +41,12 @@
 
   private:
    mozilla::Mutex mRenderingLock;
@@ -249,6 +265,7 @@
 -  BBitmap* mFrontBitmap;
 +  // Protected by mRenderingLock. SWGL owns the pixels between Start and End.
 +  BBitmap* mBitmap = nullptr;
++  LayoutDeviceIntRegion mPendingExpose;
 +  bool mDrawing = false;
 +  bool mFullRedraw = false;
 +  bool mDestroyed = false;

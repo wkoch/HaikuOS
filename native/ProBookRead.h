@@ -11,6 +11,9 @@ ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
     bigtime_t interval = 2000;
     size_t sent = 0, consumed = 0;
     while (consumed < length) {
+        // A run of ready bytes must not bypass the transaction budget.
+        if (system_time() >= deadline)
+            return B_ERROR;
         const uint32 queued = read32(regs + PCH_IC_TXFLR);
         if (queued > bus->tx_fifo_depth)
             return B_ERROR;
@@ -26,7 +29,7 @@ ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
             return B_BUSY;
 
         const uint32 ready = ProBookWaitForRx(bus, deadline, interval);
-        if (ready == 0 || ready > sent - consumed)
+        if (ready == 0 || ready > sent - consumed || system_time() >= deadline)
             return B_ERROR;
         for (uint32 i = 0; i < ready; ++i)
             data[consumed++] = (uint8)read32(regs + PCH_IC_DATA_CMD);

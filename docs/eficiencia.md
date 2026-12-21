@@ -1,6 +1,6 @@
 # Como o ProBook distribui o trabalho de vídeo
 
-O controle de 0.24.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
+O controle de 0.25.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
 
 ## Escolha por fluxo
 
@@ -11,7 +11,14 @@ O controle de 0.24.0 roda na biblioteca FFmpeg privada do Firefox da imagem Rade
 
 A [política](../video/firefox/ProBookAdaptive.h) inicia pela GPU. Desconsidera um aquecimento por rota, alterna nove amostras por rota e compara as medianas de tempo decorrido e de CPU da thread. O custo inclui obter a imagem do Firefox e transferir os pixels. O custo de outras threads, o consumo elétrico e o restante da composição ficam fora da decisão.
 
-Para trocar, a alternativa precisa economizar pelo menos 15% e 20 µs de CPU, gastar menos de 8 ms e limitar o aumento de latência a 10% mais 50 µs. Se a rota atual levar pelo menos 8 ms, a política também aceita reduzir a latência em pelo menos 25% com custo de CPU até 25% mais 50 µs acima da atual. São escolhas experimentais. Nenhuma representa um limite térmico do HP.
+A política considera a mediana e a segunda maior latência das nove amostras por rota. Assim tolera uma pausa isolada. Para trocar por economia de CPU, exige uma redução de pelo menos 15% e 20 µs, limita o aumento da mediana de latência a 10% mais 50 µs e exige que a segunda maior latência fique abaixo de 8 ms.
+
+Quando há atrasos, a alternativa pode gastar até 25% mais 50 µs de CPU se melhorar a segunda maior latência e atender a um dos critérios abaixo.
+
+- Reduzir em pelo menos 25% a mediana de latência quando ela atinge 8 ms.
+- Reduzir em pelo menos 25% a segunda maior latência, levando-a de 8 ms ou mais para menos de 8 ms e preservando o limite de aumento da mediana.
+
+Esses valores são experimentais. O controle não altera a taxa de atualização.
 
 O resultado vale pelos próximos 280 quadros. Depois dos primeiros 60 desse período, quatro atrasos consecutivos acima de 8 ms antecipam a nova comparação. Mudanças de resolução ou do espaçamento das linhas reiniciam a medição. Quando a conversão por shader está indisponível, a biblioteca usa a CPU e aguarda cerca de 300 quadros para tentar de novo. Os controles manuais para diagnóstico são `PROBOOK_VIDEO_SOFTWARE=1` para desabilitar a aceleração privada, `PROBOOK_VIDEO_CPU_SPLIT=1` para separar as cores na CPU e `PROBOOK_VIDEO_FIXED=1` para preservar a preferência anterior pelo shader.
 
@@ -39,3 +46,8 @@ O [ensaio em Linux](../video/README.md#exportação-direta-no-firefox-em-linux) 
 O [coletor](../tools/efficiency.py) estima CPU da sessão Linux pela diferença dos contadores dos processos observados durante a reprodução. Processos breves podem escapar. A soma de RSS pode contar páginas compartilhadas mais de uma vez. Os sensores de potência, temperatura, ocupação do motor de vídeo, GPU e memória cobrem a placa inteira, incluindo outros programas. Ocupação de memória não indica bytes transferidos. Campos sem sensor ficam nulos.
 
 Os percentis de intervalo em JavaScript medem as chamadas de `requestVideoFrameCallback`. O navegador pode agrupar ou omitir notificações. Para avaliar quedas use também `getVideoPlaybackQuality`. Nenhum desses tempos mede diretamente a resposta do painel ao toque. O laboratório Haiku verifica as mesmas notificações por clipe e repete o H.264 inicial depois de quatro mudanças de codec, reutilizando a textura WebGL.
+
+
+Com `--metrics --webrender`, cada clipe passa por cópia, exportação direta, exportação direta e cópia. Cada passagem abre um perfil temporário novo. O campo `trial` identifica a dupla de comparação. A primeira notificação com tempo do vídeo de pelo menos um segundo define `startup_ms`. Os contadores `startup_frames` e `startup_dropped` incluem essa notificação. Os campos `steady_frames` e `steady_dropped` registram a diferença até o fim. O campo `steady_p99_ms` mede o intervalo de notificações nessa segunda parte. A divisão ajuda a localizar as pausas, sem atribuir uma causa a elas.
+
+Para reproduzir o resumo a partir de um relatório da versão 0.25.0, execute `python3 tools/efficiency.py docs/firefox-0.25.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.

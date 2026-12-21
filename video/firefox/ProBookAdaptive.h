@@ -67,8 +67,15 @@ static inline int pb_observe(PBAdaptive *s, unsigned path, uint32_t wall, uint32
     unsigned a = s->winner, b = 1-a;
     uint64_t wa = pb_median(s->wall[a]), wb = pb_median(s->wall[b]);
     uint64_t ca = pb_median(s->cpu[a]), cb = pb_median(s->cpu[b]);
-    if ((cb+20 <= ca && cb*100 <= ca*85 && wb <= wa+wa/10+50 && wb < 8000)
-        || (wa >= 8000 && wb*100 <= wa*75 && cb <= ca+ca/4+50))
+    // pb_median sorted the windows. Ignore one scheduling outlier but
+    // refuse a cheaper route that repeatedly misses the latency budget.
+    uint64_t tail_a = s->wall[a][PB_SAMPLES-2], tail_b = s->wall[b][PB_SAMPLES-2];
+    int saves_cpu = cb+20 <= ca && cb*100 <= ca*85 && wb <= wa+wa/10+50;
+    int recovers = (wa >= 8000 && wb*100 <= wa*75) ||
+                   (tail_a >= 8000 && tail_b < 8000 && tail_b*100 <= tail_a*75 &&
+                    wb <= wa+wa/10+50);
+    if ((saves_cpu && tail_b < 8000) ||
+        (recovers && tail_b < tail_a && cb <= ca+ca/4+50))
         s->winner = b;
     s->cooldown = 280;
     s->phase = s->slow = 0;

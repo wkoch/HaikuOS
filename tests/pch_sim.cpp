@@ -47,7 +47,7 @@ struct Model {
     unsigned issued = 0, consumed = 0, stop = 0, waits = 0;
     bool instant = true, abort = false, blocked = false;
     // Inject a single byte at each possible position in the transfer.
-    enum Event { None, OnEnable, LostIRQ, Abort, Stall, LostThenStall } event = None;
+    enum Event { None, OnEnable, LostIRQ, Abort, Stall, LostThenStall, AbortOnEnable, Late } event = None;
     unsigned position = 0;
     bool registered = false;
     std::deque<uint8> tx, rx;
@@ -68,6 +68,8 @@ void write32(addr_t reg, uint32 val) {
             m.mask = val;
             if (m.bus.probookRx && (val & PCH_IC_INTR_STAT_RX_FULL)) {
                 assert(m.registered);
+                if (m.event == Model::AbortOnEnable && m.position == m.consumed)
+                    m.errors |= PCH_IC_INTR_STAT_TX_ABRT;
                 if (m.event == Model::OnEnable && m.position == m.consumed)
                     m.arrive();
             }
@@ -110,6 +112,7 @@ struct ConditionVariableEntry {
                 m.now += us;
                 return B_ERROR;
             }
+            if (inject && m.event == Model::Late) m.now += 56000;
             if (inject && m.event == Model::Abort) m.abort = true;
             m.arrive();
             const bool lost = (inject && m.event == Model::LostIRQ)
@@ -198,6 +201,18 @@ int main() {
             }
         }
     }
+    for (unsigned pos = 0; pos < 64; ++pos) {
+        for (auto event : {Model::AbortOnEnable, Model::Late}) {
+            m = Model();
+            m.instant = false;
+            m.event = event;
+            m.position = pos;
+            assert(transfer(64) == B_ERROR);
+            assert(!m.registered && !m.mask && m.consumed == pos);
+            assert(m.waits == pos + (event == Model::Late));
+        }
+    }
+    puts("128 abort-on-enable and late wakeups rejected");
     printf("256 byte-position tests: early, lost IRQ, abort and stall OK\n");
     m = Model();
     m.abort = true;

@@ -17,6 +17,13 @@ using Rect = LayoutDeviceIntRect;
 
 struct LayoutDeviceIntRegion {
     std::vector<Rect> rects;
+    LayoutDeviceIntRegion() = default;
+    void OrWith(const LayoutDeviceIntRegion& other) {
+        rects.insert(rects.end(), other.rects.begin(), other.rects.end());
+    }
+    void OrWith(Rect r) { rects.push_back(r); }
+    size_t GetNumRects() const { return rects.size(); }
+    void SetEmpty() { rects.clear(); }
     LayoutDeviceIntRegion(Rect r) : rects{r} {}
     bool IsEmpty() const { return rects.empty(); }
     void AndWith(Rect b) {
@@ -55,16 +62,18 @@ struct LayoutDeviceIntRegion {
 #else
 constexpr int B_RGBA32 = 1, B_OK = 0;
 struct BRect {
-    int x, y, right, bottom;
-    BRect(int x, int y, int r, int b) : x(x), y(y), right(r), bottom(b) {}
-    int Width() const { return right - x; }
-    int Height() const { return bottom - y; }
+    int left, top, right, bottom;
+    BRect(int x, int y, int r, int b) : left(x), top(y), right(r), bottom(b) {}
+    int Width() const { return right - left; }
+    int Height() const { return bottom - top; }
     bool IsValid() const { return Width() >= 0 && Height() >= 0; }
-    bool operator!=(BRect r) const {
-        return x != r.x || y != r.y || right != r.right || bottom != r.bottom;
+    bool operator==(BRect r) const {
+        return left == r.left && top == r.top && right == r.right && bottom == r.bottom;
     }
+    bool operator!=(BRect r) const { return !(*this == r); }
     BRect operator&(BRect r) const {
-        return {std::max(x,r.x), std::max(y,r.y), std::min(right,r.right), std::min(bottom,r.bottom)};
+        return {std::max(left,r.left), std::max(top,r.top),
+                std::min(right,r.right), std::min(bottom,r.bottom)};
     }
 };
 static bool failAllocation;
@@ -187,13 +196,16 @@ int main() {
             std::fill_n(line, 320, 0xff000000u | frame);
         }
         if (frame % 2 == 0) {
-            buffer.DrawToView(view, bounds);
+            buffer.DrawToView(view, BRect(20.5, 30, 24.25, 34));
             assert(output[0] == previous);
         }
         buffer.EndRemoteDrawingInRegion(&gecko, &window, view, dt, dirty);
         assert(output[0] == frame && output[179*screen.BytesPerRow()+319*4] == frame);
-        const int middle = frame == 1 || frame % 2 == 0 ? frame : frame - 1;
-        assert(output[90*screen.BytesPerRow()+160*4] == middle);
+        const int exposed = frame == 1 || frame % 2 == 0 ? frame : frame - 1;
+        assert(output[30*screen.BytesPerRow()+20*4] == exposed);
+        assert(output[34*screen.BytesPerRow()+25*4] == exposed);
+        assert(output[34*screen.BytesPerRow()+26*4] == 1);
+        assert(output[90*screen.BytesPerRow()+160*4] == 1);
     }
     buffer.DrawToView(view, bounds);
     assert(copied == 0 && gecko.invalid.empty());
@@ -246,7 +258,22 @@ int main() {
     assert(!view.drawn && !view.syncs);
     end(dt, corners);
     assert(!copied && view.draws.size() == 1 && view.draws[0].right == 1919);
-    std::puts("SWGL: 300 Full HD frames, 0 inter-bitmap bytes, concurrent expose deferred");
+    dt = begin();
+    assert(window.LockWithTimeout(0) == B_OK);
+    buffer.DrawToView(&view, {-20,80,7,87});
+    buffer.DrawToView(&view, {2000,0,2010,9});
+    window.Unlock();
+    end(dt, corners);
+    assert(!copied && view.syncs == 1 && view.draws.size() == 3);
+    assert(!(view.draws[2] != BRect(0,80,7,87)));
+    end(begin(), corners);
+    assert(view.draws.size() == 2);
+    dt = begin();
+    for (int i = 0; i < 33; ++i)
+        buffer.DrawToView(&view, {i*3,80,i*3,80});
+    end(dt, corners);
+    assert(view.draws.size() == 1 && view.draws[0].right == 1919);
+    std::puts("SWGL: 300 Full HD frames, 0 inter-bitmap bytes, concurrent expose clipped");
 
     size = {31,16};
     failAllocation = true;

@@ -199,3 +199,9 @@ No [simulador](../tests/wait_sim.cpp), a liberação injetada aos 80 µs acordou
 O [driver I²C](../patches/0011-elan-timing.patch) passa a esperar 4, 8, 16, 32 e depois 50 ms entre tentativas após leituras com erro. Uma transação bem-sucedida reinicia a sequência. As esperas normais em repouso e durante o movimento continuam iguais. Isso encurta a pausa programada depois de um erro isolado. O simulador verifica a sequência, o teto e o reinício. A causa das travadas físicas ainda precisa de confirmação.
 
 O novo comando de leitura usa um identificador de versão próprio para manter o tamanho da estrutura consistente entre driver e coletor. As linhas `ELAN-bus` informam limites superiores para os percentis 95 e 99 do tempo de leitura do barramento, incluindo erros, desde a inicialização do dispositivo. Os limites são 1, 2, 4, 8, 16, 32 e 64 ms e o máximo observado. Zero indica ausência de amostras. Não são tempos entre o dedo e a tela. Os contadores dispensam o registro de coordenadas.
+
+## Prazo de leitura do ELAN em 0.25.0
+
+O controlador AMDI0010 podia aceitar bytes de uma leitura já vencida quando a rotina voltava de uma espera ou quando a fila permanecia abastecida. A [leitura](../native/ProBookRead.h) confere o prazo antes de emitir outro lote e antes de consumir os dados. A [espera](../native/ProBookRx.h) também verifica se houve aborto entre o registro da espera e a habilitação da interrupção de recepção. Assim evita dormir à espera de dados que já não podem chegar.
+
+O [simulador](../tests/pch_sim.cpp) rejeitou 128 casos de aborto ou retorno tardio nas duas bases do Haiku. Também passaram os 256 cenários anteriores de recepção, interrupção perdida, aborto e bloqueio. Esses ensaios não medem o tempo de resposta do touchpad físico.
