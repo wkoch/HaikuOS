@@ -8,7 +8,8 @@ from tools import efficiency as e
 class Efficiency(unittest.TestCase):
     def test_native(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for compiler, source, flags in [('cc','adaptive.c',['-std=c11','-Ivideo/firefox']),
+            for compiler, source, flags in [('cc','firefox_unpack.c',['-std=c11','-Ivideo/firefox']),
+                                            ('cc','adaptive.c',['-std=c11','-Ivideo/firefox']),
                                             ('g++','efficiency.cpp',['-std=c++17','-Inative'])]:
                 exe = Path(tmp)/'test'
                 subprocess.run([compiler,*flags,'-Wall','-Wextra','-Werror','-O1',
@@ -59,13 +60,16 @@ class Efficiency(unittest.TestCase):
             self.assertFalse(e.sensors(root))
 
     def test_choices(self):
-        trace = ('probook_cost cpu wall_us=1500 cpu_us=200\nprobook_output single\n'
+        trace = ('probook_unpack host\nprobook_cost cpu wall_us=1500 cpu_us=200\nprobook_output single\n'
                  'probook_cost gpu wall_us=350 cpu_us=90\nprobook_output single\n'
-                 'probook_transfer direct\nprobook_choice gpu gpu_us=350/90 cpu_us=1500/200\n')
+                 'probook_transfer direct\nprobook_views new\nprobook_choice gpu gpu_us=350/90 cpu_us=1500/200\n')
         info = e.choices(trace, 2)
         self.assertEqual(info['transfer_p99_us'],1500)
         self.assertEqual(info['transfer_cpu_us'],290)
-        for bad in (trace.replace('choice','unknown'), trace.replace('gpu wall','cpu wall'),
+        self.assertEqual(info['view_pairs_created'], 1)
+        self.assertEqual(info['direct_frames'], 1)
+        for bad in (trace.replace('views new','views unknown'),trace+'probook_views reuse\n',
+                    trace.replace('choice','unknown'), trace.replace('gpu wall','cpu wall'),
                     trace.replace('direct','unknown'), trace+'probook_guard stall 640x360\n'):
             with self.assertRaises(ValueError):
                 e.choices(bad,2)
@@ -113,3 +117,30 @@ class Efficiency(unittest.TestCase):
         for rows in ([a], [a,b,b], [a,d], [a,dict(b,checksum=0)], [a,dict(b,steady_frames=1)]):
             with self.assertRaises(ValueError):
                 e.summary(rows)
+
+    def test_summary_transfers(self):
+        a = dict(clip='vp9', route='software', total=10, dropped=0, ms=500, checksum=33,
+                 startup_frames=2, startup_dropped=0, steady_frames=8, steady_dropped=0)
+        b = dict(a, route='adaptive', gpu_frames=7, cpu_frames=3, direct_frames=6,
+                 staged_frames=1, view_pairs_created=2, view_pairs_reused=5,
+                 cpu_host_frames=1, cpu_staged_frames=2)
+        result = e.summary([a,b])['adaptive']
+        self.assertEqual(result['view_pairs_reused'], 5)
+        for k in ('cpu_frames','gpu_frames','direct_frames','view_pairs_created','cpu_staged_frames'):
+            with self.assertRaises(ValueError):
+                e.summary([a,dict(b, **{k:b[k]+1})])
+        del b['cpu_host_frames']
+        with self.assertRaises(ValueError):
+            e.summary([a,b])
+
+    def test_summary_rejects_invalid_samples_and_preserves_missing_sensors(self):
+        a = dict(clip='vp9', route='copy', total=10, dropped=1, ms=1000, checksum=2,
+                 startup_frames=2, startup_dropped=0, steady_frames=8, steady_dropped=1,
+                 sample_s=1.0, session_cpu_ms=10, gpu_w=None)
+        b = dict(a, route='direct')
+        for bad in (dict(a, trial=False), dict(a, trial=[]), dict(a, total=True), dict(a, dropped=11), dict(a, sample_s=float('nan')),
+                    dict(a, session_cpu_ms=float('inf')), dict(a, gpu_w=-1),
+                    {k:v for k,v in a.items() if k != 'checksum'}, None):
+            with self.assertRaises(ValueError):
+                e.summary([bad, b])
+        self.assertIsNone(e.summary([a, b])['copy']['gpu_w'])

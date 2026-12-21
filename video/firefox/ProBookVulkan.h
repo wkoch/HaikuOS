@@ -62,13 +62,66 @@ static int pb_pipeline(VulkanDevicePriv *p, VulkanFramesPriv *fp)
     return ret == VK_SUCCESS ? 0 : AVERROR(ENOSYS);
 }
 
+// Only our pool guarantees immutable images until vulkan_frame_free.
+// Publish a complete pair or leave the pool unchanged. The caller owns any
+// unpublished handles and holds the source frame through the GPU wait.
+static int pb_plane_views(VulkanDevicePriv *p, AVFrame *src, VkDescriptorImageInfo views[2],
+                          int *borrowed)
+{
+    FFVulkanFunctions *vk = &p->vkctx.vkfn;
+    AVVkFrame *frame = (AVVkFrame *)src->data[0];
+    AVVkFrameInternal *pool = frame->internal;
+    int images = ff_vk_count_images(frame);
+    if (!images || images > 2)
+        return AVERROR(ENOSYS);
+    if (pool && pool->pb_owned) {
+        pthread_mutex_lock(&pool->update_mutex);
+        if (pool->pb_views[0]) {
+            for (int i = 0; i < 2; i++)
+                views[i].imageView = pool->pb_views[i];
+            *borrowed = 1;
+            pthread_mutex_unlock(&pool->update_mutex);
+            return 1;
+        }
+    } else {
+        pool = NULL;
+    }
+    // Sample the decoder's NV12 planes directly. No intermediate UV copy.
+    for (int i = 0; i < 2; i++) {
+        VkImageViewUsageCreateInfo use = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+        };
+        VkImageView view;
+        if (vk->CreateImageView(p->p.act_dev, &(VkImageViewCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = &use,
+            .image = frame->img[FFMIN(i, images-1)],
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = i ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8_UNORM,
+            .subresourceRange = { ff_vk_aspect_flag(src, i), 0, 1, 0, 1 },
+        }, p->p.alloc, &view) != VK_SUCCESS) {
+            if (pool)
+                pthread_mutex_unlock(&pool->update_mutex);
+            return AVERROR(ENOSYS);
+        }
+        views[i].imageView = view;
+    }
+    if (pool) {
+        for (int i = 0; i < 2; i++)
+            pool->pb_views[i] = views[i].imageView;
+        *borrowed = 1;
+        pthread_mutex_unlock(&pool->update_mutex);
+    }
+    return 0;
+}
+
 static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
 {
     VulkanFramesPriv *fp = hwfc->hwctx;
     VulkanDevicePriv *p = hwfc->device_ctx->hwctx;
     FFVulkanContext *ctx = &p->vkctx;
     FFVulkanFunctions *vk = &ctx->vkfn;
-    AVVkFrame *frame = (AVVkFrame *)src->data[0];
+    int borrowed = 0, reused = 0;
     const int w = src->width, h = src->height;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     FFVkBuffer *host = NULL;
@@ -140,22 +193,10 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         (base + offset[2] - offset[0])/4, dst->linesize[0]/4,
         dst->linesize[1]/4, dst->linesize[2]/4 };
 
-    // Sample the decoder's NV12 planes directly. No intermediate UV copy.
+    reused = pb_plane_views(p, src, views, &borrowed);
+    if (reused < 0)
+        goto done;
     for (int i = 0; i < 2; i++) {
-        VkImageViewUsageCreateInfo use = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
-            .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
-        };
-        VkImageView view;
-        if (vk->CreateImageView(p->p.act_dev, &(VkImageViewCreateInfo){
-            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = &use,
-            .image = frame->img[FFMIN(i, ff_vk_count_images(frame)-1)],
-            .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format = i ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8_UNORM,
-            .subresourceRange = { ff_vk_aspect_flag(src, i), 0, 1, 0, 1 },
-        }, p->p.alloc, &view) != VK_SUCCESS)
-            goto done;
-        views[i].imageView = view;
         views[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         writes[i] = (VkWriteDescriptorSet){
             .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i,
@@ -219,11 +260,54 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         }
     }
     if (err >= 0 && trace && !strcmp(trace, "1"))
-        fprintf(stderr, "probook_transfer %s\n", direct ? "direct" : "staged");
+        fprintf(stderr, "probook_transfer %s\nprobook_views %s\n",
+                direct ? "direct" : "staged", reused ? "reuse" : "new");
 done:
     for (int i = 0; i < 2; i++)
-        if (views[i].imageView)
+        if (!borrowed && views[i].imageView)
             vk->DestroyImageView(p->p.act_dev, views[i].imageView, p->p.alloc);
     av_refstruct_unref(&host);
     return err;
+}
+
+// All downloads here wait for completion. Borrow the references for that
+// interval and let host_map_frame retain its own references when needed.
+int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage)
+{
+    if (!src || !src->hw_frames_ctx || !src->data[0] || src->format != AV_PIX_FMT_VULKAN ||
+        src->width <= 0 || src->height <= 0 || src->width > 16384 || src->height > 16384 ||
+        !dst || !dst->buf[0] || dst->format != AV_PIX_FMT_YUV420P || !scratch ||
+        dst->width != src->width || dst->height != src->height)
+        return AVERROR(EINVAL);
+    AVHWFramesContext *hwfc = (AVHWFramesContext *)src->hw_frames_ctx->data;
+    if (hwfc->format != AV_PIX_FMT_VULKAN || hwfc->sw_format != AV_PIX_FMT_NV12)
+        return AVERROR(EINVAL);
+    for (int i = 0; i < 3; i++)
+        if (!dst->data[i] || dst->linesize[i] < AV_CEIL_RSHIFT(src->width, !!i))
+            return AVERROR(EINVAL);
+
+    VulkanDevicePriv *p = hwfc->device_ctx->hwctx;
+    VulkanFramesPriv *fp = hwfc->hwctx;
+    const int stride = FFALIGN(2 * AV_CEIL_RSHIFT(src->width, 1), 64);
+    AVFrame nv = {
+        .width = src->width, .height = src->height, .format = AV_PIX_FMT_NV12,
+        .buf = { dst->buf[0] }, .data = { dst->data[0] },
+        .linesize = { dst->linesize[0], stride },
+    };
+    if (!stage && ((fp->p.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT) ||
+        ((p->vkctx.extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY) && !p->avoid_host_import))) {
+        size_t size = (size_t)stride * AV_CEIL_RSHIFT(src->height, 1);
+        if (!*scratch || (*scratch)->size != size || !av_buffer_is_writable(*scratch)) {
+            av_buffer_unref(scratch);
+            *scratch = av_buffer_alloc(size);
+            if (!*scratch)
+                return AVERROR(ENOMEM);
+            const char *trace = getenv("PROBOOK_VIDEO_TRACE");
+            if (trace && !strcmp(trace, "1"))
+                fprintf(stderr, "probook_scratch %zu\n", size);
+        }
+        nv.buf[1] = *scratch;
+        nv.data[1] = (*scratch)->data;
+    }
+    return vulkan_transfer_frame(hwfc, &nv, src, 0, dst);
 }

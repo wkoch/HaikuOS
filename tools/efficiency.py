@@ -29,6 +29,18 @@ def phases(report):
                 steady_frames=remaining, steady_dropped=lost)
 
 
+def transfers(lines, gpu):
+    counts = dict(direct_frames=lines.count('probook_transfer direct'),
+                  staged_frames=lines.count('probook_transfer staged'),
+                  view_pairs_created=lines.count('probook_views new'),
+                  view_pairs_reused=lines.count('probook_views reuse'))
+    if (counts['direct_frames'] + counts['staged_frames'] != gpu or
+            counts['view_pairs_created'] + counts['view_pairs_reused'] != gpu or
+            sum(line.startswith(('probook_views ', 'probook_transfer ')) for line in lines) != 2*gpu):
+        raise ValueError('Registros de transferência e vistas Vulkan inconsistentes')
+    return counts
+
+
 def choices(trace, count):
     rows = re.findall(r'^probook_cost (gpu|cpu) wall_us=(\d+) cpu_us=(\d+)$', trace, re.M)
     picks = re.findall(r'^probook_choice (cpu|gpu) gpu_us=\d+/\d+ cpu_us=\d+/\d+$', trace, re.M)
@@ -37,11 +49,15 @@ def choices(trace, count):
     gpu = sum(path == 'gpu' for path, _, _ in rows)
     lines = trace.splitlines()
     if (not 0 < gpu < count or
-            gpu != lines.count('probook_transfer direct') + lines.count('probook_transfer staged') or
             lines.count('probook_output single') != count):
         raise ValueError('Contagem inconsistente das transferências adaptativas')
+    host = lines.count('probook_unpack host')
+    staged = lines.count('probook_unpack staged')
+    if host + staged != count-gpu:
+        raise ValueError('Separação UV na CPU incompleta')
     wall = [int(row[1]) for row in rows]
-    return dict(choices=picks, gpu_frames=gpu, cpu_frames=count-gpu,
+    return dict(**transfers(lines, gpu), choices=picks, gpu_frames=gpu, cpu_frames=count-gpu,
+                cpu_host_frames=host, cpu_staged_frames=staged,
                 transfer_cpu_us=sum(int(row[2]) for row in rows),
                 transfer_p95_us=percentile(wall, .95), transfer_p99_us=percentile(wall, .99))
 
@@ -114,18 +130,48 @@ class PlaybackMeter:
 def summary(playback):
     """Compare only paired clips. The two compositor setups are independent."""
     groups = {}
+    detail = ('direct_frames', 'staged_frames', 'view_pairs_created', 'view_pairs_reused',
+              'cpu_host_frames', 'cpu_staged_frames')
     for row in playback:
+        if not isinstance(row, dict):
+            raise ValueError('Amostra inválida')
+        required = ('clip', 'route', 'total', 'dropped', 'ms', 'checksum',
+                    'startup_frames', 'startup_dropped', 'steady_frames', 'steady_dropped')
+        if any(key not in row for key in required):
+            raise ValueError('Amostra incompleta')
+        if (not isinstance(row['clip'], str) or not row['clip'] or
+                any(type(row[k]) is not int for k in ('total', 'dropped', 'ms', 'checksum',
+                    'startup_frames', 'startup_dropped', 'steady_frames', 'steady_dropped')) or
+                row['total'] <= 0 or row['ms'] <= 0 or row['checksum'] < 0):
+            raise ValueError('Amostra inválida')
+        for key in ('sample_s', 'session_cpu_ms', 'gpu_w'):
+            value = row.get(key)
+            if value is not None and (type(value) not in (int, float) or not 0 <= value < math.inf):
+                raise ValueError('Métrica inválida')
         route = row['route']
         if route not in ('software', 'adaptive', 'copy', 'direct'):
             raise ValueError('Rota desconhecida')
+        # Older reports have only gpu_frames and cpu_frames.
+        if any(k in row for k in detail):
+            if (route != 'adaptive' or
+                    any(type(row.get(k)) is not int or row[k] < 0
+                        for k in (*detail, 'gpu_frames', 'cpu_frames')) or
+                    row['gpu_frames'] + row['cpu_frames'] != row['total'] or
+                    row['direct_frames'] + row['staged_frames'] != row['gpu_frames'] or
+                    row['view_pairs_created'] + row['view_pairs_reused'] != row['gpu_frames'] or
+                    row['cpu_host_frames'] + row['cpu_staged_frames'] != row['cpu_frames']):
+                raise ValueError('Contagem inconsistente na conversão de vídeo')
         native = route in ('copy', 'direct')
         trial = row.get('trial', 1)
+        if type(trial) is not int or trial < 1:
+            raise ValueError('Número de passagem inválido')
         key = (row['clip'], native, trial)
         pair = groups.setdefault(key, {})
         if route in pair:
             raise ValueError('Passagem duplicada')
         pair[route] = row
-        if (row['startup_frames'] + row['steady_frames'] != row['total'] or
+        if (not 0 <= row['dropped'] <= row['total'] or
+                row['startup_frames'] + row['steady_frames'] != row['total'] or
                 row['startup_dropped'] + row['steady_dropped'] != row['dropped'] or
                 not all(0 <= row[p+'_dropped'] <= row[p+'_frames'] and row[p+'_frames'] > 0
                         for p in ('startup', 'steady'))):
@@ -153,6 +199,10 @@ def summary(playback):
                 stats['cpu_ms_s'] = round(sum(r['session_cpu_ms'] for r in rows)/seconds, 1)
             if all(r.get('gpu_w') is not None for r in rows):
                 stats['gpu_w'] = round(sum(r['gpu_w']*r['sample_s'] for r in rows)/seconds, 2)
+        if not all(math.isfinite(x) for x in (seconds, stats['gpu_w'] or 0, stats['cpu_ms_s'] or 0)):
+            raise ValueError('Métricas fora da faixa numérica')
+        if all(detail[0] in r for r in rows):
+            stats.update({k:sum(r[k] for r in rows) for k in detail})
         output[route] = stats
     return output
 
@@ -167,7 +217,7 @@ if __name__ == '__main__':
         data = summary(json.loads(args.report.read_text())['playback'])
         if not data:
             raise ValueError('Sem clipes')
-    except (ValueError, OSError, KeyError, TypeError) as error:
+    except (ValueError, OSError, KeyError, TypeError, OverflowError) as error:
         parser.error(f'Relatório ausente ou incompatível ({error})')
     print('Rota          CPU ms/s   GPU W    Descartes/quadros (início, restante, total)')
     for route, stats in data.items():
@@ -176,3 +226,12 @@ if __name__ == '__main__':
         cpu = stats['cpu_ms_s'] if stats['cpu_ms_s'] is not None else 'n/d'
         power = stats['gpu_w'] if stats['gpu_w'] is not None else 'n/d'
         print(f'{route:12} {cpu:>9} {power:>7}    {ratios}')
+
+    adaptive = data.get('adaptive', {})
+    if 'view_pairs_created' in adaptive:
+        print(f"Vistas Vulkan em pares   criados {adaptive['view_pairs_created']}   "
+              f"reutilizados {adaptive['view_pairs_reused']}")
+        print(f"Quadros no shader        direto {adaptive['direct_frames']}   "
+              f"intermediário {adaptive['staged_frames']}")
+        print(f"Quadros na CPU           host {adaptive['cpu_host_frames']}   "
+              f"intermediário {adaptive['cpu_staged_frames']}")

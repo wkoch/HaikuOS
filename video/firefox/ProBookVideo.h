@@ -116,7 +116,6 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src, int cpu, i
         return AVERROR_INVALIDDATA;
     const AVHWFramesContext *hw = (const AVHWFramesContext *)src->hw_frames_ctx->data;
     const int w = AV_CEIL_RSHIFT(src->width, 1);
-    const int h = AV_CEIL_RSHIFT(src->height, 1);
     if (hw->sw_format != AV_PIX_FMT_NV12 && hw->sw_format != AV_PIX_FMT_YUV420P)
         return AVERROR(ENOSYS);
 
@@ -150,49 +149,7 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src, int cpu, i
     if (adaptive && !cpu)
         pb_unavailable(&c->internal->pb_adaptive);
     *used = PB_CPU;
-    // Point the NV12 transfer directly at the final luma plane. Only UV
-    // needs scratch storage. Keep both buffers referenced through the wait.
-    const int stride = FFALIGN(2*w, 64);
-    const size_t size = (size_t)stride * h;
-    AVBufferRef **scratch = &c->internal->pb_uv;
-    if (!*scratch || (*scratch)->size != size || !av_buffer_is_writable(*scratch)) {
-        av_buffer_unref(scratch);
-        *scratch = av_buffer_alloc(size);
-        if (!*scratch)
-            return AVERROR(ENOMEM);
-        if (pb_switch("PROBOOK_VIDEO_TRACE"))
-            fprintf(stderr, "probook_scratch %zu\n", size);
-    }
-    AVFrame *nv = av_frame_alloc();
-    if (!nv)
-        return AVERROR(ENOMEM);
-    nv->width = src->width;
-    nv->height = src->height;
-    nv->format = AV_PIX_FMT_NV12;
-    nv->buf[0] = av_buffer_ref(dst->buf[0]);
-    nv->buf[1] = av_buffer_ref(*scratch);
-    if (!nv->buf[0] || !nv->buf[1]) {
-        av_frame_free(&nv);
-        return AVERROR(ENOMEM);
-    }
-    nv->data[0] = dst->data[0];
-    nv->linesize[0] = dst->linesize[0];
-    nv->data[1] = nv->buf[1]->data;
-    nv->linesize[1] = stride;
-    ret = av_hwframe_transfer_data(nv, src, 0);
-    if (ret >= 0) {
-        for (int y = 0; y < h; ++y) {
-            const uint8_t *uv = nv->data[1] + (size_t)y * stride;
-            uint8_t *u = dst->data[1] + (size_t)y * dst->linesize[1];
-            uint8_t *v = dst->data[2] + (size_t)y * dst->linesize[2];
-            for (int x = 0; x < w; ++x) {
-                u[x] = uv[2*x];
-                v[x] = uv[2*x+1];
-            }
-        }
-    }
-    av_frame_free(&nv);
-    return ret;
+    return av_probook_download(dst, src, &c->internal->pb_uv, pb_switch("PROBOOK_VIDEO_STAGE"));
 }
 
 static int pb_route(AVCodecContext *c, AVFrame *dst, AVFrame *src)

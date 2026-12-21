@@ -41,18 +41,20 @@
 -  if (!mBackBitmap ||
 -      int32_t(mBackBitmap->Bounds().Width()) + 1 != width ||
 -      int32_t(mBackBitmap->Bounds().Height()) + 1 != height) {
-+  if (!mBitmap ||
-+      int32_t(mBitmap->Bounds().Width()) + 1 != width ||
-+      int32_t(mBitmap->Bounds().Height()) + 1 != height) {
-
+-
 -    BBitmap* oldBitmap = mBackBitmap;
 -    mBackBitmap = new BBitmap(BRect(0, 0, width - 1, height - 1), 0, B_RGBA32);
-+    BBitmap* next = new BBitmap(BRect(0, 0, width - 1, height - 1), 0, B_RGBA32);
-
+-
 -    if (!mBackBitmap || mBackBitmap->InitCheck() != B_OK || !mBackBitmap->Bits()) {
 -      delete mBackBitmap;
 -      mBackBitmap = nullptr;
 -      delete oldBitmap;
++  if (!mBitmap ||
++      int32_t(mBitmap->Bounds().Width()) + 1 != width ||
++      int32_t(mBitmap->Bounds().Height()) + 1 != height) {
++
++    BBitmap* next = new BBitmap(BRect(0, 0, width - 1, height - 1), 0, B_RGBA32);
++
 +    if (!next || next->InitCheck() != B_OK || !next->Bits()) {
 +      delete next;
        return nullptr;
@@ -96,7 +98,7 @@
  }
 
  void HaikuWindowBuffer::EndRemoteDrawingInRegion(
-@@ -99,93 +102,95 @@
+@@ -99,93 +102,106 @@
      HaikuView* aView,
      DrawTarget* aDrawTarget,
      const LayoutDeviceIntRegion& aInvalidRegion) {
@@ -108,14 +110,9 @@
    {
      MutexAutoLock lock(mRenderingLock);
 -    if (!mBackBitmap) {
-+    if (!mDrawing) {
-+      return;
-+    }
-+    mDrawing = false;
-+    if (mDestroyed) {
-       return;
-     }
-
+-      return;
+-    }
+-
 -    curWidth = int32_t(mBackBitmap->Bounds().Width()) + 1;
 -    curHeight = int32_t(mBackBitmap->Bounds().Height()) + 1;
 -
@@ -126,9 +123,28 @@
 -        memcpy(mFrontBitmap->Bits(), mBackBitmap->Bits(), mBackBitmap->BitsLength());
 -      }
 -      dirtyRect = LayoutDeviceIntRect(0, 0, curWidth, curHeight);
++    if (!mDrawing) {
++      return;
++    }
++    mDrawing = false;
++    if (mDestroyed) {
++      return;
++    }
++
 +    const BRect bounds = mBitmap->Bounds();
 +    const LayoutDeviceIntRect client(0, 0, int32_t(bounds.Width()) + 1,
 +                                     int32_t(bounds.Height()) + 1);
++    // SWGL returns an empty region on cancellation. Suppress even native
++    // expose events until the requested complete repaint has arrived.
++    if (damage.IsEmpty()) {
++      mAwaitingFrame = mFullRedraw = true;
++      mPendingExpose.SetEmpty();
++      return;
++    }
++    if (mAwaitingFrame && !damage.Contains(client)) {
++      return;
++    }
++    mAwaitingFrame = false;
 +    if (mFullRedraw) {
 +      damage = LayoutDeviceIntRegion(client);
 +      mFullRedraw = false;
@@ -154,9 +170,7 @@
 -                 copyWidth * 4);
 -        }
 -      }
-+      damage.OrWith(mPendingExpose);
-+      damage.AndWith(client);
-     }
+-    }
 -  }
 -
 -  if (dirtyRect.IsEmpty()) {
@@ -175,21 +189,20 @@
 -          if (srcRect.IsValid()) {
 -            aView->DrawBitmap(mFrontBitmap, srcRect, srcRect);
 -            aView->Sync();
--          }
--        }
--      }
--      aWindow->Unlock();
++      damage.OrWith(mPendingExpose);
++      damage.AndWith(client);
++    }
 +    mPendingExpose.SetEmpty();
 +    if (damage.IsEmpty()) {
-       return;
-     }
-   }
-
++      return;
++    }
++  }
++
 +  // Never acquire the window lock while holding the rendering lock.
 +  if (aWindow && aView && aWindow->LockWithTimeout(15000) == B_OK) {
 +    {
 +      MutexAutoLock lock(mRenderingLock);
-+      if (mDrawing) {
++      if (mDrawing || mAwaitingFrame) {
 +        mFullRedraw = true;
 +      } else if (!mDestroyed && mBitmap && mBitmap->IsValid()) {
 +        const BRect bounds = mBitmap->Bounds();
@@ -198,16 +211,19 @@
 +          BRect area = BRect(r.x, r.y, r.XMost() - 1, r.YMost() - 1) & bounds;
 +          if (area.IsValid()) {
 +            aView->DrawBitmapAsync(mBitmap, area, area);
-+          }
-+        }
+           }
+         }
 +        // Wait once before the next frame can reuse the pixels.
 +        aView->Sync();
-+      }
+       }
+-      aWindow->Unlock();
+-      return;
+-    }
 +    }
 +    aWindow->Unlock();
 +    return;
-+  }
-+
+   }
+
    if (aGeckoWindow) {
 -    aGeckoWindow->Invalidate(dirtyRect);
 +    aGeckoWindow->Invalidate(damage.GetBounds());
@@ -217,9 +233,9 @@
  void HaikuWindowBuffer::DrawToView(BView* aView, BRect aRect) {
    MutexAutoLock lock(mRenderingLock);
 -  if (!aView) {
-+  if (mDestroyed || !aView) {
-+    return;
-+  }
++  if (mDestroyed || mAwaitingFrame || !aView) {
+     return;
+   }
 +  // The looper can expose a window while SWGL writes without holding
 +  // mRenderingLock. Defer that repaint instead of reading a partial frame.
 +  if (mDrawing) {
@@ -238,8 +254,8 @@
 +        mFullRedraw = true;
 +      }
 +    }
-     return;
-   }
++    return;
++  }
 
    rgb_color bgColor = ui_color(B_PANEL_BACKGROUND_COLOR);
 
@@ -257,7 +273,7 @@
      aView->SetHighColor(bgColor);
 --- a/widget/haiku/HaikuWindowBuffer.h
 +++ b/widget/haiku/HaikuWindowBuffer.h
-@@ -41,8 +41,12 @@
+@@ -41,8 +41,13 @@
 
   private:
    mozilla::Mutex mRenderingLock;
@@ -267,6 +283,7 @@
 +  BBitmap* mBitmap = nullptr;
 +  LayoutDeviceIntRegion mPendingExpose;
 +  bool mDrawing = false;
++  bool mAwaitingFrame = false;
 +  bool mFullRedraw = false;
 +  bool mDestroyed = false;
  };

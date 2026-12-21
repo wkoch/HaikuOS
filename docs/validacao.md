@@ -238,9 +238,25 @@ Nos [seis pares de medições](ipc-0.26.0.json) com VP9 Full HD, a mediana de CP
 
 **Laboratório do Haiku em QEMU.** No hrev60317, o transporte local completou 128 mensagens. Metade levou descritores e outra metade reutilizou as referências simuladas. O aplicativo detectou corretamente a ausência de GPU física. O Firefox 161 usou software para os seis clipes, com cinco descartes no primeiro H.264 e zero nos cinco clipes seguintes. O teste gráfico também confirmou a leitura dos pixels finais pela página.
 
+## Resultados de 0.27.0
+
+**Firefox 162 no Linux com a Radeon Navi 48.** Nos [dados desta rodada](firefox-0.27.0.json), a sessão sem janela consumiu em média 855,4 ms de CPU por segundo em software e 781,5 ms/s com a transferência adaptativa. A potência média da placa subiu de 24,23 W para 26,11 W. A medição inclui outras cargas, entre elas compilações e máquinas virtuais. São clipes de cinco segundos e uma passagem por formato e rota. Este ensaio não mede autonomia ou temperatura do ProBook.
+
+| Vídeo 1080p60 | CPU em software (ms/s) | CPU adaptativa (ms/s) | Descartes em software | Descartes com adaptação |
+| --- | ---: | ---: | ---: | ---: |
+| H.264 | 800,7 | 808,9 | 0 | 0 |
+| HEVC | 923,1 | 806,7 | 1 | 0 |
+| VP9 | 842,0 | 728,7 | 0 | 0 |
+
+A rota adaptativa criou 16 pares de vistas Vulkan e reutilizou pares existentes 854 vezes. Os 870 quadros convertidos pelo shader usaram um buffer intermediário. Os outros 30 tiveram conversão na CPU nesse buffer, eliminando uma cópia de 31.104.000 bytes no conjunto. Esse valor conta os bytes visíveis de UV que o algoritmo anterior copiaria nessas mesmas condições. A entrega dos planos em RAM continua necessária. Com janela e WebRender, a exportação direta descartou 24 de 2.160 quadros e a cópia descartou 21. Após o trecho inicial de cada vídeo, os valores foram 2 e 8 em 1.740 quadros, respectivamente.
+
+**Testes isolados.** Em Linux, a comparação com software confirmou os pixels e tempos de 300 quadros por formato e de 180 quadros VP9 com mudanças de resolução. A execução incluiu a camada de validação Vulkan, mapeamento direto e transferência intermediária forçada. As sentinelas da conversão UV também cobrem larguras ímpares e linhas de tamanhos diferentes.
+
+**Haiku em QEMU.** As duas imagens beta 6 iniciaram por USB e NVMe. A entrada sintética de 730 Hz foi reconhecida em 38 janelas. No laboratório hrev60317, o Firefox 161 reproduziu seis clipes de 60 quadros em software, com cinco descartes no primeiro e nenhum nos demais. O Gecko registrou 300 imagens em memória compartilhada no conjunto. As nove tentativas de apresentação Vulkan indicaram ausência de dispositivo. No teste separado do compositor, o app_server preservou os pixels anteriores durante o cancelamento até a repintura. O libxul do navegador segue original.
+
 ## Quando migrar para o SSD
 
-**A versão 0.26.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.27.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

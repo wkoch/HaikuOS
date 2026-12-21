@@ -288,3 +288,13 @@ O [patch do SWGL](../video/firefox/haiku-swgl.patch) complementa o [patch da jan
 No Haiku, o compositor agora tenta obter acesso direto a cada quadro. Se conseguir, descarta a superfície temporária e libera os pixels pelo método correspondente quando termina de desenhar. Se o alvo continuar inacessível, pode reutilizar a superfície temporária. O patch também solicita um quadro completo depois de falha de mapeamento, cancelamento de desenho, redimensionamento ou retomada.
 
 O [ensaio](../tests/swgl.cpp) usa os métodos do código do Firefox com substitutos para a janela, o alvo de desenho e a rasterização. Para comparar as duas configurações, execute `python3 tools/check_compositor.py --firefox /caminho/firefox-161.0` com os fontes extraídos. A montagem do laboratório usa o mesmo arquivo de fontes do FFVPX e executa a variante Haiku no QEMU. A integração no pacote do navegador ainda requer recompilar o libxul.
+
+## Transferência de vídeo em 0.27.0
+
+O [FFmpeg privado](../video/firefox/ProBookVulkan.h) cria as duas vistas Vulkan dos planos NV12 quando o shader usa a imagem pela primeira vez. O decodificador pode voltar a preencher essa imagem. A trava da alocação protege a publicação do par, sem ficar retida durante o envio de comandos. O FFmpeg destrói as vistas ao liberar a imagem, depois de aguardar as operações pendentes. Imagens externas sem essa garantia recebem vistas temporárias.
+
+Na separação de cores por CPU, quando o Vulkan usa um buffer intermediário, a [rotina de conversão](../video/firefox/ProBookCPU.h) lê os canais de cor diretamente nesse buffer e escreve nos planos U e V finais. Antes, o FFmpeg copiava a cor intercalada para uma área temporária e o conversor lia essa cópia. Em NV12 de 8 bits a 1920 × 1080, o trecho eliminado copiava 1.036.800 bytes visíveis por quadro nessa rota. O plano Y continua sendo copiado. A rota que permite mapear memória do host preserva sua área UV reutilizável.
+
+## Cancelamento de quadro no WebRender
+
+Os patches [SWGL](../video/firefox/haiku-swgl.patch) e [da janela](../video/firefox/haiku-compositor.patch) devem ser aplicados juntos. Após cancelamento ou falha de mapeamento, o SWGL devolve o alvo com região vazia e pede uma repintura completa. Como o desenho direto pode ter alterado o bitmap, a janela suspende a apresentação, inclusive se o Haiku pedir a restauração de um trecho. A apresentação volta quando a região desenhada cobre a janela. Os testes exercitam esses métodos fora do libxul instalado.

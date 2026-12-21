@@ -1,0 +1,16 @@
+--- a/hid_shared/HIDReport.cpp
++++ b/hid_shared/HIDReport.cpp
+@@ -249,8 +249,11 @@
+
+ 	const bigtime_t now = system_time();
+ 	// A contended lock has no bus deadline. Retain the bounded fallback
+-	// and charge time spent in PollInput against short caller timeouts.
+-	bigtime_t delay = retryAt > now ? retryAt - now : 3000;
++	// even when the other consumer cannot notify this report. An expired
++	// bus deadline instead allows the caller to retry immediately.
++	bigtime_t delay = retryAt == 0 ? 3000 : retryAt - now;
++	if (delay < 0)
++		delay = 0;
+ 	if (delay > 9000)
+ 		delay = 9000;
+ 	if (timeout >= 0) {

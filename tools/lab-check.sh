@@ -66,7 +66,7 @@ test -f /system/lib/libavcodec.so.60
 test ! -e /system/lib/libavcodec.so.63
 profile=$(mktemp -d)
 echo 'user_pref("browser.dom.window.dump.enabled",true);' >"$profile/user.js"
-PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
+MOZ_LOG=FFmpegVideo:5 PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!
 sample_pid=
 # stderr is shared with other Firefox processes. Count complete markers
@@ -100,6 +100,8 @@ grep '^efficiency ' playback.metrics
 for i in {1..6}; do
     grep -E "^probook_web clip=$i total=60 dropped=[0-9]+ gaps=[1-9][0-9]* p95_us=[0-9]+ p99_us=[0-9]+$" firefox.log
 done
+shared=$(grep -oF "Create a video data from a shmem image=" firefox.log | wc -l || true)
+echo "Firefox Gecko shmem=${shared//[[:space:]]/}"
 echo "Firefox private FFmpeg software h264=$frames hevc=$hevc vp9=$vp9"
 (( frames >= 120 && hevc >= 60 && vp9 >= 60 ))
 if grep -q 'probook_ffmpeg .* vulkan ' firefox.log; then exit 1; fi

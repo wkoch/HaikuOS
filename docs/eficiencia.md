@@ -1,6 +1,6 @@
 # Como o ProBook distribui o trabalho de vídeo
 
-O controle de 0.26.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
+O controle de 0.27.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
 
 ## Escolha por fluxo
 
@@ -50,4 +50,17 @@ Os percentis de intervalo em JavaScript medem as chamadas de `requestVideoFrameC
 
 Com `--metrics --webrender`, cada clipe passa por cópia, exportação direta, exportação direta e cópia. Cada passagem abre um perfil temporário novo. O campo `trial` identifica a dupla de comparação. A primeira notificação com tempo do vídeo de pelo menos um segundo define `startup_ms`. Os contadores `startup_frames` e `startup_dropped` incluem essa notificação. Os campos `steady_frames` e `steady_dropped` registram a diferença até o fim. O campo `steady_p99_ms` mede o intervalo de notificações nessa segunda parte. A divisão ajuda a localizar as pausas, sem atribuir uma causa a elas.
 
-Para reproduzir o resumo a partir de um relatório da versão 0.26.0, execute `python3 tools/efficiency.py docs/firefox-0.26.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.
+Para reproduzir o resumo a partir de um relatório da versão 0.27.0, execute `python3 tools/efficiency.py docs/firefox-0.27.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.
+
+## Transferências observadas
+
+Na rota adaptativa, o relatório de 0.27.0 separa os quadros em quatro grupos. A soma deve coincidir com o total do clipe.
+
+| Campo | Destino da conversão |
+| --- | --- |
+| `direct_frames` | O shader escreve na alocação final do navegador. |
+| `staged_frames` | O shader escreve em um buffer intermediário. A CPU copia os três planos finais. |
+| `cpu_host_frames` | O Vulkan entrega Y ao destino e UV a uma área temporária da CPU. |
+| `cpu_staged_frames` | A CPU lê UV diretamente do buffer intermediário. Só Y requer uma cópia antes da montagem da imagem. |
+
+`view_pairs_created` e `view_pairs_reused` contam pares de vistas Y e UV usados pelo shader. A soma deve coincidir com `gpu_frames`. Essas vistas descrevem as imagens existentes na GPU. Reutilizá-las poupa chamadas ao driver. A contagem não mede tráfego de memória. A rota `direct` do WebRender com janela tem outra função e usa DMA-BUF no Linux.

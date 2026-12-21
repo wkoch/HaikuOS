@@ -26,6 +26,13 @@ struct LayoutDeviceIntRegion {
     void SetEmpty() { rects.clear(); }
     LayoutDeviceIntRegion(Rect r) : rects{r} {}
     bool IsEmpty() const { return rects.empty(); }
+    bool Contains(Rect b) const {
+        // Fixtures use single rectangles or two disjoint corners.
+        for (auto r : rects)
+            if (r.x <= b.x && r.y <= b.y && r.XMost() >= b.XMost() && r.YMost() >= b.YMost())
+                return true;
+        return false;
+    }
     void AndWith(Rect b) {
         std::vector<Rect> clipped;
         for (auto r : rects) {
@@ -209,6 +216,19 @@ int main() {
     }
     buffer.DrawToView(view, bounds);
     assert(copied == 0 && gecko.invalid.empty());
+    auto* dt = buffer.StartRemoteDrawingInRegion({320,180}, dirty);
+    assert(dt && output[0] == 64);
+    dt->pixels[0] = 130;
+    buffer.EndRemoteDrawingInRegion(&gecko, &window, view, dt, {});
+    buffer.DrawToView(view, bounds);
+    assert(output[0] == 64);
+    LayoutDeviceIntRegion full(Rect(0,0,320,180));
+    dt = buffer.StartRemoteDrawingInRegion({320,180}, full);
+    assert(dt);
+    dt->pixels[0] = 65;
+    buffer.EndRemoteDrawingInRegion(&gecko, &window, view, dt, full);
+    assert(output[0] == 65 && !copied);
+    std::puts("Haiku app_server: cancelled frame hidden until repaint");
     screen.Unlock();
     std::puts("Haiku app_server: 64 frames, damage and expose pixels OK");
 }
@@ -275,6 +295,19 @@ int main() {
     assert(view.draws.size() == 1 && view.draws[0].right == 1919);
     std::puts("SWGL: 300 Full HD frames, 0 inter-bitmap bytes, concurrent expose clipped");
 
+    dt = begin();
+    dt->pixels[0] = 99;
+    expose();
+    end(dt, {});
+    expose();
+    assert(!view.drawn && !view.syncs && !copied);
+    end(begin(), corners);
+    expose();
+    assert(!view.drawn && !view.syncs && !copied);
+    dt = begin();
+    dt->pixels[0] = 0x55;
+    end(dt, Rect(0,0,1920,1080));
+    assert(view.drawn && view.syncs == 1 && !copied);
     size = {31,16};
     failAllocation = true;
     assert(!begin());

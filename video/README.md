@@ -113,3 +113,9 @@ probook-video --present
 ```
 
 O código de saída 77 indica recurso indisponível. A indicação `readback=0` refere-se ao aplicativo. O caminho interno da apresentação no Mesa e a janela de uma página do Firefox precisam de medidas próprias.
+
+## Conversão NV12 em 0.27.0
+
+O par privado libavcodec e libavutil compartilha a função síncrona `av_probook_download`. A rotina [ProBookCPU.h](firefox/ProBookCPU.h) consome as linhas UV enquanto o buffer ainda está mapeado. A compilação carrega as bibliotecas privadas apenas para o laboratório. O FFmpeg do sistema permanece intacto.
+
+Nos testes Linux, `PROBOOK_VIDEO_CPU_SPLIT=1` junto com `PROBOOK_VIDEO_STAGE=1` força a conversão pela CPU no próprio buffer de transferência. A rotina `tools/firefox_codec.py` exige o marcador `probook_unpack staged` em cada quadro dessa passagem e rejeita alocação UV adicional. Também testa o mapeamento direto, o shader com e sem buffer intermediário e a decisão adaptativa. Com `PROBOOK_VIDEO_TRACE=1`, cada conversão pelo shader registra se o par de vistas é novo ou reutilizado. Veja a [interpretação dos contadores](../docs/eficiencia.md#transferências-observadas).

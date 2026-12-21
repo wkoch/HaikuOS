@@ -12,17 +12,19 @@
 
      /* Modifier info list to free at uninit */
      VkImageDrmFormatModifierListCreateInfoEXT *modifier_info;
-@@ -220,6 +225,9 @@
+@@ -220,6 +225,11 @@
 
  typedef struct AVVkFrameInternal {
      pthread_mutex_t update_mutex;
 +    uint64_t pb_serial;
 +    uint32_t pb_memory_type;
 +    uint32_t pb_dedicated, pb_export;
++    int pb_owned;
++    VkImageView pb_views[2];
 
      /* Binary semaphore for SYNC_FD export at DRM map time. Created once lazily,
       * re-signaled each time via a submit in vulkan_map_to_drm. */
-@@ -2248,9 +2255,13 @@
+@@ -2248,9 +2258,13 @@
              return AVERROR_EXTERNAL;
          }
 
@@ -36,7 +38,7 @@
 
          err = drmGetDevice(src_hwctx->fd, &drm_dev_info);
          if (err) {
-@@ -2347,7 +2358,7 @@
+@@ -2347,7 +2361,7 @@
 
  static int alloc_mem(AVHWDeviceContext *ctx, VkMemoryRequirements *req,
                       VkMemoryPropertyFlagBits req_flags, const void *alloc_extension,
@@ -45,7 +47,7 @@
  {
      VkResult ret;
      int index = -1;
-@@ -2389,6 +2400,8 @@
+@@ -2389,6 +2403,8 @@
      }
 
      alloc_info.memoryTypeIndex = index;
@@ -54,7 +56,18 @@
 
      ret = vk->AllocateMemory(dev_hwctx->act_dev, &alloc_info,
                               dev_hwctx->alloc, mem);
-@@ -2560,9 +2573,10 @@
+@@ -2456,6 +2472,10 @@
+     if (!internal)
+         return;
+
++    for (int i = 0; i < 2; i++)
++        if (internal->pb_views[i])
++            p->vkctx.vkfn.DestroyImageView(p->p.act_dev, internal->pb_views[i], p->p.alloc);
++
+ #if CONFIG_CUDA
+     vulkan_free_internal_cuda(internal);
+ #endif
+@@ -2560,9 +2580,10 @@
                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT :
                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                               use_ded_mem ? &ded_alloc : (void *)ded_alloc.pNext,
@@ -66,22 +79,27 @@
          f->size[img_cnt] = req.memoryRequirements.size;
          bind_info[img_cnt].sType  = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO;
          bind_info[img_cnt].image  = f->img[img_cnt];
-@@ -2691,5 +2705,3 @@
+@@ -2689,9 +2710,7 @@
+         return err;
+
      /* Drops the stack-based frame above from the dependency list */
 -    ff_vk_exec_wait(&p->vkctx, exec);
 -
 -    return 0;
 +    return ff_vk_exec_wait(&p->vkctx, exec);
  }
-@@ -3019,6 +3033,7 @@
+
+ static int switch_layout_host(AVHWFramesContext *hwfc, FFVkExecPool *ectx,
+@@ -3019,6 +3038,8 @@
      if (err)
          goto fail;
 
++    f->internal->pb_owned = 1;
 +    f->internal->pb_export = (e & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT) ? eiinfo.handleTypes : 0;
      if ( (hwctx->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) &&
          !(hwctx->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR))
          err = prepare_frame(hwfc, &fp->compute_exec, f, PREP_MODE_DECODING_DPB);
-@@ -3072,6 +3087,13 @@
+@@ -3072,6 +3093,13 @@
      ff_vk_exec_pool_free(&p->vkctx, &fp->download_exec);
 
      av_refstruct_pool_uninit(&fp->tmp);
@@ -95,7 +113,7 @@
  }
 
  /* Probes whether the host transfer usage bit is actually usable in combination
-@@ -3803,7 +3825,7 @@
+@@ -3803,7 +3831,7 @@
                          (ded_req.prefersDedicatedAllocation ||
                           ded_req.requiresDedicatedAllocation) ?
                              &ded_alloc : ded_alloc.pNext,
@@ -104,7 +122,7 @@
          if (err) {
              close(idesc.fd);
              goto fail;
-@@ -4570,7 +4592,10 @@
+@@ -4570,7 +4598,10 @@
              .pSemaphores    = f->sem,
              .pValues        = f->sem_value,
          };
@@ -116,7 +134,7 @@
      }
 
      err = ff_hwframe_map_create(src->hw_frames_ctx, dst, src, &vulkan_unmap_to_drm, drm_desc);
-@@ -4715,12 +4740,16 @@
+@@ -4715,12 +4746,16 @@
  #endif
  #endif
 
@@ -133,7 +151,112 @@
  #if CONFIG_LIBDRM
      case AV_PIX_FMT_DRM_PRIME:
          if (p->vkctx.extensions & FF_VK_EXT_DRM_MODIFIER_FLAGS)
-@@ -5322,10 +5351,15 @@
+@@ -4951,11 +4986,12 @@
+         .semaphoreCount = nb_images,
+     };
+
+-    vk->WaitSemaphores(hwctx->act_dev, &sem_wait, UINT64_MAX);
+-
+-    if (nb_layout_ch)
+-        vk->TransitionImageLayoutEXT(hwctx->act_dev,
+-                                     nb_layout_ch, layout_ch_info);
++    if (vk->WaitSemaphores(hwctx->act_dev, &sem_wait, UINT64_MAX) != VK_SUCCESS)
++        goto failed;
++
++    if (nb_layout_ch && vk->TransitionImageLayoutEXT(hwctx->act_dev,
++            nb_layout_ch, layout_ch_info) != VK_SUCCESS)
++        goto failed;
+
+     if (upload) {
+         VkMemoryToImageCopyEXT region_info = {
+@@ -4981,7 +5017,8 @@
+             copy_info.dstImage = hwf_vk->img[img_idx];
+             copy_info.dstImageLayout = hwf_vk->layout[img_idx];
+
+-            vk->CopyMemoryToImageEXT(hwctx->act_dev, &copy_info);
++            if (vk->CopyMemoryToImageEXT(hwctx->act_dev, &copy_info) != VK_SUCCESS)
++                goto failed;
+         }
+     } else {
+         VkImageToMemoryCopyEXT region_info = {
+@@ -5007,18 +5044,25 @@
+             copy_info.srcImage = hwf_vk->img[img_idx];
+             copy_info.srcImageLayout = hwf_vk->layout[img_idx];
+
+-            vk->CopyImageToMemoryEXT(hwctx->act_dev, &copy_info);
++            if (vk->CopyImageToMemoryEXT(hwctx->act_dev, &copy_info) != VK_SUCCESS)
++                goto failed;
+         }
+     }
+
+     hwfc_vk->unlock_frame(hwfc, hwf_vk);
+
+     return 0;
+-}
++
++failed:
++    hwfc_vk->unlock_frame(hwfc, hwf_vk);
++    return AVERROR_EXTERNAL;
++}
++
++#include "ProBookCPU.h"
+
+ static int vulkan_transfer_frame(AVHWFramesContext *hwfc,
+                                  AVFrame *swf, AVFrame *hwf,
+-                                 int upload)
++                                 int upload, AVFrame *split)
+ {
+     int err;
+     VulkanFramesPriv *fp = hwfc->hwctx;
+@@ -5080,8 +5124,14 @@
+         }
+     }
+
+-    if (host_copy)
+-        return vulkan_transfer_host(hwfc, hwf, swf, upload);
++    if (split && !swf->data[1])
++        host_copy = host_map = 0;
++    if (host_copy) {
++        err = vulkan_transfer_host(hwfc, hwf, swf, upload);
++        if (err >= 0 && split)
++            pb_unpack(split, swf->data[1], swf->linesize[1], 0);
++        return err;
++    }
+
+     for (int i = 0; i < av_pix_fmt_count_planes(swf->format); i++) {
+         uint32_t p_w, p_h;
+@@ -5190,9 +5240,18 @@
+
+     err = ff_vk_exec_submit(&p->vkctx, exec);
+     if (err >= 0 && !upload) {
+-        ff_vk_exec_wait(&p->vkctx, exec);
+-        if (!host_mapped)
+-            err = copy_buffer_data(hwfc, bufs[0], swf, region, planes, 0);
++        err = ff_vk_exec_wait(&p->vkctx, exec);
++        if (err < 0)
++            goto end;
++        if (!host_mapped) {
++            /* Invalidate once and copy only Y when unpacking UV in place. */
++            err = copy_buffer_data(hwfc, bufs[0], swf, region, split ? 1 : planes, 0);
++            if (err >= 0 && split)
++                pb_unpack(split, bufs[0]->mapped_mem + region[1].bufferOffset,
++                          region[1].bufferRowLength, 1);
++        } else if (split) {
++            pb_unpack(split, swf->data[1], swf->linesize[1], 0);
++        }
+     }
+
+ end:
+@@ -5224,7 +5283,7 @@
+         if (src->hw_frames_ctx)
+             return AVERROR(ENOSYS);
+         else
+-            return vulkan_transfer_frame(hwfc, (AVFrame *)src, dst, 1);
++            return vulkan_transfer_frame(hwfc, (AVFrame *)src, dst, 1, NULL);
+     }
+ }
+
+@@ -5322,10 +5381,15 @@
  }
  #endif
 
@@ -149,6 +272,25 @@
 
      switch (dst->format) {
  #if CONFIG_CUDA
+@@ -5344,7 +5408,7 @@
+         if (dst->hw_frames_ctx)
+             return AVERROR(ENOSYS);
+         else
+-            return vulkan_transfer_frame(hwfc, dst, (AVFrame *)src, 0);
++            return vulkan_transfer_frame(hwfc, dst, (AVFrame *)src, 0, NULL);
+     }
+ }
+
+--- a/libavutil/hwcontext_vulkan.h
++++ b/libavutil/hwcontext_vulkan.h
+@@ -352,4 +352,7 @@
+  */
+ const char **av_vk_get_optional_device_extensions(int *count);
+
++/* Private synchronous transfer used by the matching ProBook libavcodec. */
++int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage);
++
+ #endif /* AVUTIL_HWCONTEXT_VULKAN_H */
 --- a/libavcodec/vulkan_vp9.c
 +++ b/libavcodec/vulkan_vp9.c
 @@ -115,6 +115,10 @@

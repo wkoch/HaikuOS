@@ -128,7 +128,9 @@ struct Widget {
     auto StartRemoteDrawingInRegion(LayoutDeviceIntRegion) {
         return unavailable ? nullptr : target;
     }
-    void EndRemoteDrawingInRegion(RefPtr<gfx::DrawTarget> t, LayoutDeviceIntRegion) {
+    int cancelled=0;
+    void EndRemoteDrawingInRegion(RefPtr<gfx::DrawTarget> t, LayoutDeviceIntRegion damage) {
+        if (!damage.GetBounds().width) ++cancelled;
         assert(t==target && !t->locked);
     }
     LayoutDeviceIntRegion GetTransparentRegion() { return {}; }
@@ -189,12 +191,22 @@ int main() {
     failMap=true;
     c.BeginFrame();
     assert(!c.AllocateMappedBuffer(nullptr,0) && c.RequestFullRender());
+    assert(c.widget.cancelled==1);
     failMap=false;
     dt.lockable=true;
     c.BeginFrame();
     assert(c.AllocateMappedBuffer(nullptr,0) && mapped==dt.pixels.data());
     c.CancelFrame();
     assert(!mapped && !dt.locked && c.RequestFullRender());
+    assert(c.widget.cancelled==2);
+    c.BeginFrame();
+    assert(c.AllocateMappedBuffer(nullptr,0));
+    c.CommitMappedBuffer(false);
+    assert(c.widget.cancelled==3 && !dt.locked && c.RequestFullRender());
+    c.BeginFrame();
+    assert(c.AllocateMappedBuffer(nullptr,0));
+    c.CommitMappedBuffer(true);
+    assert(c.widget.cancelled==3 && !c.RequestFullRender());
     c.widget.unavailable=true;
     c.BeginFrame();
     assert(!c.AllocateMappedBuffer(nullptr,0) && c.RequestFullRender());

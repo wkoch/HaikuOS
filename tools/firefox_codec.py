@@ -32,6 +32,7 @@ def prepare(work, cache, fetch):
     source = work/'ffmpeg'
     (work/f'ffmpeg-{VERSION}').rename(source)
     subprocess.run(['git','apply',SOURCE/'ffmpeg.patch',SOURCE/'vulkan.patch'],cwd=source,check=True)
+    shutil.copyfile(SOURCE/'ProBookCPU.h',source/'libavutil/ProBookCPU.h')
     shutil.copyfile(SOURCE/'ProBookVulkan.h',source/'libavutil/ProBookVulkan.h')
     shutil.copyfile(SOURCE/"ProBookExternal.h",source/"libavutil/ProBookExternal.h")
     shutil.copyfile(SOURCE/"ProBookWire.h",source/"libavutil/ProBookWire.h")
@@ -125,9 +126,13 @@ def build_surface(folder, syntax_only=False):
                    cwd=folder, check=True)
 
 
+def library_path(folder):
+    # Test our build first, keeping any Vulkan validation layer dependencies.
+    return os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
+
+
 def present_surface(folder, codec, packets, reference):
-    libraries = os.pathsep.join(filter(None, (str(folder/'codec'), os.getenv('LD_LIBRARY_PATH'))))
-    env = dict(os.environ, LD_LIBRARY_PATH=libraries,
+    env = dict(os.environ, LD_LIBRARY_PATH=library_path(folder),
                PROBOOK_VIDEO_TRACE='1')
     env.pop('PROBOOK_SURFACE_FRESH', None)
     for mode in ([], ['--shared'], ['--verify-shared'], ['--ipc'], ['--verify-ipc']):
@@ -155,12 +160,18 @@ def present_surface(folder, codec, packets, reference):
           'pixels importados conferidos em passagem separada', flush=True)
 
 
+def verify_cpu_stage(trace, count):
+    if (trace.splitlines().count('probook_unpack staged') != count or
+            any(s in trace for s in ('probook_scratch ', 'probook_transfer ', 'probook_unpack host'))):
+        raise ValueError('Separação UV no buffer de transferência incompleta')
+
+
 def compare(folder, codec, path, surfaces=False):
     packets_for(folder, codec, path)
     reference = []
-    for mode in ('software','vulkan','cpu_split','staged','shared','adaptive'):
+    for mode in ('software','vulkan','cpu_split','cpu_staged','staged','shared','adaptive'):
         backend = 'software' if mode == 'software' else 'vulkan'
-        env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
+        env = dict(os.environ,LD_LIBRARY_PATH=library_path(folder),
                    PROBOOK_VIDEO_SOFTWARE=str(int(backend == 'software')),PROBOOK_VIDEO_TRACE='1')
         env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
         env.pop('TEST_SHARED_IMAGE', None)
@@ -168,9 +179,9 @@ def compare(folder, codec, path, surfaces=False):
         if mode == 'cpu_split':
             # The upstream CPU transfer can copy entire padded rows.
             env['TEST_ALLOW_PADDING'] = '1'
-        env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
-        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode == 'cpu_split'))
-        if mode in ('shared','cpu_split','staged','adaptive'):
+        env['PROBOOK_VIDEO_STAGE'] = str(int(mode in ('staged','cpu_staged')))
+        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode in ('cpu_split','cpu_staged')))
+        if mode in ('shared','cpu_split','cpu_staged','staged','adaptive'):
             env['TEST_SHARED_IMAGE'] = '1'
         with (folder/'packets').open('rb') as src:
             run = subprocess.run([folder/'test',codec],stdin=src,env=env,cwd=folder,
@@ -179,13 +190,21 @@ def compare(folder, codec, path, surfaces=False):
         logs = run.stderr.splitlines()
         if mode == 'adaptive':
             efficiency.choices(run.stderr, 300)
+        if 'Validation Error' in run.stderr:
+            raise ValueError('O validador Vulkan encontrou um erro em '+mode)
+        if mode in ('shared','staged'):
+            views = efficiency.transfers(logs, 300)
+            if not 0 < views['view_pairs_reused'] < 300:
+                raise ValueError('Sem reciclagem das vistas de vídeo em '+mode)
         path_name = 'direct' if mode == 'shared' else 'staged'
         if mode in ('shared','staged') and (logs.count('probook_transfer '+path_name) != 300 or
                                           'probook_scratch' in run.stderr):
             raise ValueError('Transferência pela GPU incompleta')
+        if mode == 'cpu_staged':
+            verify_cpu_stage(run.stderr, 300)
         if mode == 'cpu_split' and (logs.count('probook_scratch 1036800') != 1 or 'probook_transfer' in run.stderr):
             raise ValueError('Caminho de contingência UV incorreto')
-        if mode in ('shared','cpu_split','staged') and logs.count('probook_output single') != 300:
+        if mode in ('shared','cpu_split','cpu_staged','staged') and logs.count('probook_output single') != 300:
             raise ValueError('O alocador de imagem não foi usado em todos os quadros')
         trace = f'probook_ffmpeg {codec} {backend} 1920x1080 yuv420p'
         if len(rows) != 300 or logs.count(trace) != 300:
@@ -210,7 +229,7 @@ def measure_ipc(folder):
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         return 1000*(usage.ru_utime + usage.ru_stime)
 
-    env = dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec'), PROBOOK_VIDEO_TRACE='1')
+    env = dict(os.environ, LD_LIBRARY_PATH=library_path(folder), PROBOOK_VIDEO_TRACE='1')
     timings = [[], []]
     reference = None
     for trial in range(7):
@@ -259,7 +278,7 @@ def measure_transfer(folder):
         routes = set()
         for trial in range(6):
             for cpu in (trial % 2, 1 - trial % 2):
-                env = dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec'), TEST_SHARED_IMAGE='1',
+                env = dict(os.environ, LD_LIBRARY_PATH=library_path(folder), TEST_SHARED_IMAGE='1',
                            PROBOOK_VIDEO_TRACE='1', PROBOOK_VIDEO_SOFTWARE='0',
                            PROBOOK_VIDEO_FIXED='1', PROBOOK_VIDEO_STAGE='0', PROBOOK_VIDEO_CPU_SPLIT=str(cpu))
                 with (folder/'packets').open('rb') as packets:
@@ -314,16 +333,16 @@ def adaptive_vp9(folder, surfaces=False):
                 sizes.append(','.join(fields))
     (folder/'sizes').write_text('\n'.join(sizes)+'\n')
     frames = []
-    for mode in ('software','vulkan','shared','staged','adaptive'):
+    for mode in ('software','vulkan','cpu_staged','shared','staged','adaptive'):
         software = mode == 'software'
-        env = dict(os.environ,LD_LIBRARY_PATH=str(folder/'codec'),
+        env = dict(os.environ,LD_LIBRARY_PATH=library_path(folder),
                    PROBOOK_VIDEO_SOFTWARE=str(int(software)),PROBOOK_VIDEO_TRACE='1')
         env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
         env.pop('TEST_SHARED_IMAGE',None)
         env.pop('TEST_ALLOW_PADDING',None)
-        env['PROBOOK_VIDEO_CPU_SPLIT'] = '0'
-        env['PROBOOK_VIDEO_STAGE'] = str(int(mode == 'staged'))
-        if mode in ('shared','staged','adaptive'):
+        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode == 'cpu_staged'))
+        env['PROBOOK_VIDEO_STAGE'] = str(int(mode in ('staged','cpu_staged')))
+        if mode in ('shared','staged','cpu_staged','adaptive'):
             env['TEST_SHARED_IMAGE'] = '1'
         run = subprocess.run([folder/'test','vp9'],input=b''.join(packets),env=env,cwd=folder,
                              capture_output=True,timeout=60,check=True)
@@ -332,11 +351,16 @@ def adaptive_vp9(folder, surfaces=False):
         rows = run.stdout.decode().splitlines()
         if [line.split()[:2] for line in rows] != [[str(i),dimensions[i//30]] for i in range(count)]:
             raise ValueError('Sequência VP9 incompleta na troca de resolução')
+        if mode == 'cpu_staged':
+            verify_cpu_stage(run.stderr.decode(), count)
         if mode == 'adaptive':
             decision = efficiency.choices(run.stderr.decode(), count)
             if len(decision['choices']) < len(dimensions):
                 raise ValueError('Faltou recalibrar ao mudar de resolução')
         if mode in ('shared','staged'):
+            views = efficiency.transfers(run.stderr.decode().splitlines(), count)
+            if views['view_pairs_created'] < len(dimensions) or not views['view_pairs_reused']:
+                raise ValueError('Ciclo de vida incorreto das vistas durante a troca de resolução')
             tag = b'probook_transfer direct' if mode == 'shared' else b'probook_transfer staged'
             transfers = [line for line in run.stderr.splitlines()
                          if line.startswith((b'probook_transfer ', b'probook_scratch '))]
@@ -405,7 +429,7 @@ if __name__ == '__main__':
             vk.stage(folder/'src', cache, radeon_lab.fetch)
             build_surface(folder)
             subprocess.run([folder/'surface','--ipc-check'], timeout=30, check=True,
-                           env=dict(os.environ, LD_LIBRARY_PATH=str(folder/'codec')))
+                           env=dict(os.environ, LD_LIBRARY_PATH=library_path(folder)))
         original = args.firefox
         if args.ffvpx:
             binary = Path(args.firefox).resolve(strict=True)

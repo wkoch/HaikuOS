@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include "ProBookPackets.h"
 
 using status_t = int;
@@ -162,9 +163,22 @@ int main()
     d.fTransferLastschedule = now;
     assert(r.WaitForReport(300) == B_BUSY && now == before+1230);
     assert(!r.fConditionVariable.entry);
+    puts("HID contention wakeup at 80 us, bounded timeouts OK");
+
+    // A slow idle read can already have consumed the next polling interval.
+    // The caller can retry at once while Wait still checks for interruption.
+    for (const bigtime_t duration : {bigtime_t(9000), bigtime_t(12000)}) {
+        const auto start = now;
+        const int reads = d.reads;
+        d.fTransferLastschedule = start;
+        readTime = duration;
+        assert(r.WaitForReport() == B_BUSY);
+        assert(now == start + duration && d.reads == reads + 1);
+        assert(!r.fBusyCount && !d.fTransferScheduled && !r.fConditionVariable.entry);
+    }
+    puts("9 ms and 12 ms reads: no extra 3 ms wait");
     readTime = 0;
     inject = true;
-    puts("HID contention wakeup at 80 us, bounded timeouts OK");
 
     // A sibling polling a different ID may receive our packet. Check the
     // actual release/notify order, including notification before Wait().
