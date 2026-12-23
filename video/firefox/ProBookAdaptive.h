@@ -5,24 +5,29 @@
 
 enum { PB_GPU, PB_CPU, PB_SAMPLES = 9 };
 typedef struct PBAdaptive {
-    int width, height, pitch[3];
+    int width, height, pitch[3], separate;
     unsigned phase, winner, cooldown, slow, blocked, misses, period;
     uint32_t wall[2][PB_SAMPLES], cpu[2][PB_SAMPLES];
 } PBAdaptive;
 
 // All state belongs to one decoder. Sample on real frames, never run the
 // conversion twice. Warm each path once, then alternate the two paths.
-static inline unsigned pb_plan(PBAdaptive *s, int w, int h, int y, int u, int v)
+static inline unsigned pb_plan(PBAdaptive *s, int w, int h, int y, int u, int v, int separate)
 {
     if (s->width != w || s->height != h || s->pitch[0] != y ||
-        s->pitch[1] != u || s->pitch[2] != v) {
-        PBAdaptive fresh = { .width=w, .height=h, .pitch={y,u,v} };
+        s->pitch[1] != u || s->pitch[2] != v || s->separate != separate) {
+        PBAdaptive fresh = { .width=w, .height=h, .pitch={y,u,v}, .separate=separate };
         *s = fresh;
     }
     if (s->cooldown)
         return s->winner;
     s->blocked = 0;
     return (s->phase & 1) ^ s->winner;
+}
+
+static inline int pb_sample_cpu(const PBAdaptive *s, int trace)
+{
+    return trace || !s->cooldown;
 }
 
 static inline uint32_t pb_median(uint32_t *a)

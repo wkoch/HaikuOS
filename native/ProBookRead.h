@@ -34,5 +34,7 @@ ProBookRead(pch_i2c_sim_info* bus, uint8* data, size_t length)
         for (uint32 i = 0; i < ready; ++i)
             data[consumed++] = (uint8)read32(regs + PCH_IC_DATA_CMD);
     }
+    if (ProBookRxFailed(regs) || system_time() >= deadline)
+        return B_ERROR;
     return B_OK;
 }

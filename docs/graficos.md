@@ -295,6 +295,10 @@ O [FFmpeg privado](../video/firefox/ProBookVulkan.h) cria as duas vistas Vulkan 
 
 Na separação de cores por CPU, quando o Vulkan usa um buffer intermediário, a [rotina de conversão](../video/firefox/ProBookCPU.h) lê os canais de cor diretamente nesse buffer e escreve nos planos U e V finais. Antes, o FFmpeg copiava a cor intercalada para uma área temporária e o conversor lia essa cópia. Em NV12 de 8 bits a 1920 × 1080, o trecho eliminado copiava 1.036.800 bytes visíveis por quadro nessa rota. O plano Y continua sendo copiado. A rota que permite mapear memória do host preserva sua área UV reutilizável.
 
+## Redimensionamento durante o desenho
+
+No Haiku, o alvo de desenho representa a janela inteira. Se a janela muda de tamanho entre o início do quadro e a obtenção do alvo, o [patch do SWGL](../video/firefox/haiku-swgl.patch) devolve o alvo sem apresentar o quadro e pede uma repintura completa. O [teste](../tests/swgl.cpp) simula redução e ampliação antes do acesso aos pixels, com e sem mapeamento direto. Na troca de bitmap, a janela copia a parte comum e preenche com a cor de fundo apenas as faixas novas. Ao encolher nas duas dimensões, dispensa o preenchimento. Para chegar à janela do navegador, as mudanças ainda dependem de recompilar o libxul.
+
 ## Cancelamento de quadro no WebRender
 
 Os patches [SWGL](../video/firefox/haiku-swgl.patch) e [da janela](../video/firefox/haiku-compositor.patch) devem ser aplicados juntos. Após cancelamento ou falha de mapeamento, o SWGL devolve o alvo com região vazia e pede uma repintura completa. Como o desenho direto pode ter alterado o bitmap, a janela suspende a apresentação, inclusive se o Haiku pedir a restauração de um trecho. A apresentação volta quando a região desenhada cobre a janela. Os testes exercitam esses métodos fora do libxul instalado.

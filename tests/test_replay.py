@@ -59,6 +59,46 @@ int main() {
     quiet[0] = -1.f;
     clip->Append<float>(quiet.data(), quiet.size()*4, 1, 48000, 1);
     assert(!clip->Prepare());
+    // Invalid append: a bad channel count or frame rate marks the clip invalid.
+    clip.reset(new AudioReplay);
+    clip->Append<float>(quiet.data(), quiet.size()*4, 3, 48000, 1);
+    assert(clip->invalid && !clip->Prepare());
+    clip.reset(new AudioReplay);
+    clip->Append<float>(quiet.data(), quiet.size()*4, 1, 1000, 1);
+    assert(clip->invalid);
+    // Mono input is duplicated to both channels.
+    clip.reset(new AudioReplay);
+    std::vector<float> mono(48000);
+    for (unsigned i = 0; i < 48000; ++i)
+        mono[i] = (i % 2 ? 0.3f : -0.3f);
+    clip->Append<float>(mono.data(), mono.size()*4, 1, 48000, 1);
+    assert(clip->count == 48000);
+    for (unsigned i = 0; i < 48000; i += 1000)
+        assert(clip->samples[i][0] == clip->samples[i][1]);
+    assert(clip->Prepare());
+    // Too short a recording cannot be prepared.
+    clip.reset(new AudioReplay);
+    clip->Append<float>(mono.data(), 4 * 4, 1, 48000, 1);
+    assert(clip->count == 4 && !clip->Prepare());
+    // A signal with no excursion above the threshold cannot be prepared.
+    clip.reset(new AudioReplay);
+    std::vector<float> tiny(48000, 0.0001f);
+    clip->Append<float>(tiny.data(), tiny.size()*4, 1, 48000, 1);
+    assert(!clip->Prepare());
+    // A constant (zero AC energy) recording cannot select a channel.
+    clip.reset(new AudioReplay);
+    std::vector<float> constant(48000, 0.5f);
+    clip->Append<float>(constant.data(), constant.size()*4, 1, 48000, 1);
+    assert(!clip->Prepare());
+    // A low rate clips playback: Fill advances by whole source frames.
+    clip.reset(new AudioReplay);
+    std::vector<float> low(8000);
+    for (unsigned i = 0; i < 8000; ++i)
+        low[i] = (i % 2 ? 0.4f : -0.4f);
+    clip->Append<float>(low.data(), low.size()*4, 1, 8000, 1);
+    assert(clip->Prepare() && clip->Frames() == 48000);
+    std::vector<float> out(48000 * 2);
+    clip->Fill(out.data(), 48000);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

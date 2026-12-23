@@ -47,9 +47,13 @@ struct Model {
     unsigned issued = 0, consumed = 0, stop = 0, waits = 0;
     bool instant = true, abort = false, blocked = false;
     // Inject a single byte at each possible position in the transfer.
-    enum Event { None, OnEnable, LostIRQ, Abort, Stall, LostThenStall, AbortOnEnable, Late } event = None;
+    enum Event { None, OnEnable, LostIRQ, Abort, Stall, LostThenStall, AbortOnEnable, Late,
+        AbortOnDrain, LateOnDrain } event = None;
     unsigned position = 0;
     bool registered = false;
+    // The controller can report a TX level larger than the FIFO depth when a
+    // transfer was aborted mid-way. Expose that so ProBookRead rejects it.
+    unsigned txOverflow = 0;
     std::deque<uint8> tx, rx;
     void arrive() {
         if (abort) { errors |= PCH_IC_INTR_STAT_TX_ABRT; return; }
@@ -88,12 +92,16 @@ void write32(addr_t reg, uint32 val) {
 uint32 read32(addr_t reg) {
     switch (reg) {
         case PCH_IC_RXFLR: return m.rx.size();
-        case PCH_IC_TXFLR: return m.tx.size();
+        case PCH_IC_TXFLR: return m.tx.size() + m.txOverflow;
         case PCH_IC_RAW_INTR_STAT: return m.errors;
         case PCH_IC_DATA_CMD: {
             assert(!m.rx.empty());
             uint8 byte = m.rx.front();
             m.rx.pop_front();
+            if (m.consumed == m.position) {
+                if (m.event == Model::AbortOnDrain) m.errors |= PCH_IC_INTR_STAT_TX_ABRT;
+                if (m.event == Model::LateOnDrain) m.now += 56000;
+            }
             m.consumed++;
             return byte;
         }
@@ -212,6 +220,15 @@ int main() {
             assert(m.waits == pos + (event == Model::Late));
         }
     }
+    for (auto event : {Model::AbortOnDrain, Model::LateOnDrain}) {
+        for (unsigned pos : {32u, 47u, 63u}) {
+            m = Model();
+            m.event = event;
+            m.position = pos;
+            assert(transfer(64) == B_ERROR);
+            assert(m.consumed == 64 && !m.mask && !m.registered && !m.waits);
+        }
+    }
     puts("128 abort-on-enable and late wakeups rejected");
     printf("256 byte-position tests: early, lost IRQ, abort and stall OK\n");
     m = Model();
@@ -233,4 +250,34 @@ int main() {
     m.position = 3;
     assert(transfer(64) == B_ERROR && m.now == 56000 && m.waits <= 31);
     assert(!m.mask && !m.registered);
+
+    // ProBookRead guards: a controller that reports more queued TX bytes than
+    // its FIFO depth is inconsistent and the transfer must fail without
+    // consuming anything.
+    m = Model();
+    m.txOverflow = 33;
+    assert(transfer(8) == B_ERROR && m.consumed == 0 && !m.mask);
+    // A zero-depth RX FIFO cannot hold a byte: sent stays at consumed and the
+    // direct read path reports B_BUSY instead of spinning.
+    m = Model();
+    m.bus.rx_fifo_depth = 0;
+    assert(transfer(8) == B_BUSY && m.consumed == 0 && m.issued == 0 && !m.mask);
+
+    // The generic exec_command read path (not READ_STOP) calls the one-arg
+    // ProBookWaitForRx overload when probookRx is enabled.
+    m = Model();
+    m.bus.probookRx = true;
+    std::vector<uint8> generic(5, 0x5a);
+    status_t rc = exec_command(&m.bus, I2C_OP_READ, 0x15, nullptr, 0, &generic[0], 4);
+    assert(rc == B_OK && m.consumed == 4 && generic[3] == 3 && !m.mask && !m.registered);
+    // With bytes already in the FIFO the overload does not wait.
+    assert(m.now == 0 && !m.waits);
+    // When the FIFO started empty the overload uses its 500 ms budget.
+    m = Model();
+    m.bus.probookRx = true;
+    m.instant = false;
+    std::fill(generic.begin(), generic.end(), 0x5a);
+    rc = exec_command(&m.bus, I2C_OP_READ, 0x15, nullptr, 0, &generic[0], 4);
+    assert(rc == B_OK && m.consumed == 4 && generic[3] == 3 && !m.mask && !m.registered);
+    assert(m.waits == 4);
 }

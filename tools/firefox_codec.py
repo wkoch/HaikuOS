@@ -166,40 +166,52 @@ def verify_cpu_stage(trace, count):
         raise ValueError('Separação UV no buffer de transferência incompleta')
 
 
+def transfer_env(folder, mode):
+    env = dict(os.environ, LD_LIBRARY_PATH=library_path(folder), PROBOOK_VIDEO_TRACE=str(int(mode != 'quiet')),
+               PROBOOK_VIDEO_SOFTWARE=str(int(mode == 'software')),
+               PROBOOK_VIDEO_FIXED=str(int(mode not in ('adaptive','planes_adaptive','quiet'))),
+               PROBOOK_VIDEO_STAGE=str(int(mode in ('staged','cpu_staged','planes_staged'))),
+               PROBOOK_VIDEO_CPU_SPLIT=str(int(mode in ('cpu_split','cpu_staged'))))
+    for key in ('TEST_SHARED_IMAGE','TEST_PLANES','TEST_ALLOW_PADDING'):
+        env.pop(key, None)
+    if mode not in ('software','vulkan'):
+        env['TEST_SHARED_IMAGE'] = '1'
+    if mode.startswith('planes'):
+        env['TEST_PLANES'] = '1'
+    if mode == 'cpu_split':
+        env['TEST_ALLOW_PADDING'] = '1'
+    return env
+
+
 def compare(folder, codec, path, surfaces=False):
     packets_for(folder, codec, path)
     reference = []
-    for mode in ('software','vulkan','cpu_split','cpu_staged','staged','shared','adaptive'):
+    for mode in ('software','vulkan','cpu_split','cpu_staged','staged','shared',
+                 'planes','planes_staged','adaptive','planes_adaptive','quiet'):
         backend = 'software' if mode == 'software' else 'vulkan'
-        env = dict(os.environ,LD_LIBRARY_PATH=library_path(folder),
-                   PROBOOK_VIDEO_SOFTWARE=str(int(backend == 'software')),PROBOOK_VIDEO_TRACE='1')
-        env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
-        env.pop('TEST_SHARED_IMAGE', None)
-        env.pop('TEST_ALLOW_PADDING', None)
-        if mode == 'cpu_split':
-            # The upstream CPU transfer can copy entire padded rows.
-            env['TEST_ALLOW_PADDING'] = '1'
-        env['PROBOOK_VIDEO_STAGE'] = str(int(mode in ('staged','cpu_staged')))
-        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode in ('cpu_split','cpu_staged')))
-        if mode in ('shared','cpu_split','cpu_staged','staged','adaptive'):
-            env['TEST_SHARED_IMAGE'] = '1'
+        env = transfer_env(folder, mode)
         with (folder/'packets').open('rb') as src:
             run = subprocess.run([folder/'test',codec],stdin=src,env=env,cwd=folder,
                                  capture_output=True,text=True,timeout=90,check=True)
         rows = run.stdout.splitlines()
         logs = run.stderr.splitlines()
-        if mode == 'adaptive':
-            efficiency.choices(run.stderr, 300)
+        if mode == 'quiet':
+            if 'probook_' in run.stderr or rows != reference or 'Validation Error' in run.stderr:
+                raise ValueError('Saída adaptativa sem diagnóstico divergente em '+codec)
+            continue
+        if mode in ('adaptive','planes_adaptive'):
+            efficiency.choices(run.stderr, 300, separate=mode == 'planes_adaptive')
         if 'Validation Error' in run.stderr:
             raise ValueError('O validador Vulkan encontrou um erro em '+mode)
-        if mode in ('shared','staged'):
+        if mode in ('shared','staged','planes','planes_staged'):
             views = efficiency.transfers(logs, 300)
             if not 0 < views['view_pairs_reused'] < 300:
                 raise ValueError('Sem reciclagem das vistas de vídeo em '+mode)
-        path_name = 'direct' if mode == 'shared' else 'staged'
-        if mode in ('shared','staged') and (logs.count('probook_transfer '+path_name) != 300 or
-                                          'probook_scratch' in run.stderr):
-            raise ValueError('Transferência pela GPU incompleta')
+            path_name = 'direct' if mode in ('shared','planes') else 'staged'
+            if logs.count('probook_transfer '+path_name) != 300 or 'probook_scratch' in run.stderr:
+                raise ValueError('Transferência pela GPU incompleta')
+        if mode in ('planes','planes_staged') and logs.count('probook_output planes') != 300:
+            raise ValueError('Planos separados ausentes')
         if mode == 'cpu_staged':
             verify_cpu_stage(run.stderr, 300)
         if mode == 'cpu_split' and (logs.count('probook_scratch 1036800') != 1 or 'probook_transfer' in run.stderr):
@@ -333,17 +345,10 @@ def adaptive_vp9(folder, surfaces=False):
                 sizes.append(','.join(fields))
     (folder/'sizes').write_text('\n'.join(sizes)+'\n')
     frames = []
-    for mode in ('software','vulkan','cpu_staged','shared','staged','adaptive'):
+    for mode in ('software','vulkan','cpu_staged','shared','staged','planes',
+                 'planes_staged','adaptive','planes_adaptive'):
         software = mode == 'software'
-        env = dict(os.environ,LD_LIBRARY_PATH=library_path(folder),
-                   PROBOOK_VIDEO_SOFTWARE=str(int(software)),PROBOOK_VIDEO_TRACE='1')
-        env['PROBOOK_VIDEO_FIXED'] = str(int(mode != 'adaptive'))
-        env.pop('TEST_SHARED_IMAGE',None)
-        env.pop('TEST_ALLOW_PADDING',None)
-        env['PROBOOK_VIDEO_CPU_SPLIT'] = str(int(mode == 'cpu_staged'))
-        env['PROBOOK_VIDEO_STAGE'] = str(int(mode in ('staged','cpu_staged')))
-        if mode in ('shared','staged','cpu_staged','adaptive'):
-            env['TEST_SHARED_IMAGE'] = '1'
+        env = transfer_env(folder, mode)
         run = subprocess.run([folder/'test','vp9'],input=b''.join(packets),env=env,cwd=folder,
                              capture_output=True,timeout=60,check=True)
         if b'Validation Error' in run.stderr or b'Validation Error' in run.stdout:
@@ -353,15 +358,15 @@ def adaptive_vp9(folder, surfaces=False):
             raise ValueError('Sequência VP9 incompleta na troca de resolução')
         if mode == 'cpu_staged':
             verify_cpu_stage(run.stderr.decode(), count)
-        if mode == 'adaptive':
-            decision = efficiency.choices(run.stderr.decode(), count)
+        if mode in ('adaptive','planes_adaptive'):
+            decision = efficiency.choices(run.stderr.decode(), count, separate=mode == 'planes_adaptive')
             if len(decision['choices']) < len(dimensions):
                 raise ValueError('Faltou recalibrar ao mudar de resolução')
-        if mode in ('shared','staged'):
+        if mode in ('shared','staged','planes','planes_staged'):
             views = efficiency.transfers(run.stderr.decode().splitlines(), count)
             if views['view_pairs_created'] < len(dimensions) or not views['view_pairs_reused']:
                 raise ValueError('Ciclo de vida incorreto das vistas durante a troca de resolução')
-            tag = b'probook_transfer direct' if mode == 'shared' else b'probook_transfer staged'
+            tag = b'probook_transfer direct' if mode in ('shared','planes') else b'probook_transfer staged'
             transfers = [line for line in run.stderr.splitlines()
                          if line.startswith((b'probook_transfer ', b'probook_scratch '))]
             if transfers != [tag]*count:

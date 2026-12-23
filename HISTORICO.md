@@ -60,3 +60,9 @@ Base: commit `6959ba9` (ProBook 0.18.0).
 - `probook-radeon-lab.img` não foi recompilada porque este ambiente não possui `meson`, `ninja`, `flex`, `bison`, `glslangValidator`, `pkg-config` nem os módulos Python `mako`, `yaml` e `packaging` exigidos por `tools/radv-build.sh`.
 - Imagens beta 6 não foram recompiladas/verificadas em QEMU pois nenhum código dos pacotes beta 6 foi alterado.
 - Testes físicos no HP ProBook x360 435 G7 permanecem pendentes.
+
+# Ampliação de testes (2026-12-21)
+
+- Novos: `tests/test_codec_env.py` (modos de transferência do Firefox, `verify_cpu_stage`, `desktop_state`, `tap`) e `tests/test_video_helpers.py` (`check_video.frames`, `composition_crc`, `vulkan_video.slices`, `webrender.verify`, `firefox_playback.verify_shared`).
+- Suíte Python: 103 testes, todos OK. Headers nativos `Efficiency.h` e `ProBookAdaptive.h` com 100% das linhas.
+- Não coberto aqui: orquestração de VM/QEMU, GPU real e o hardware do HP (touch, touchpad, microfone, Bluetooth e Renoir seguem sem confirmação física).

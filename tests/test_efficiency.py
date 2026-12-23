@@ -64,6 +64,12 @@ class Efficiency(unittest.TestCase):
                  'probook_cost gpu wall_us=350 cpu_us=90\nprobook_output single\n'
                  'probook_transfer direct\nprobook_views new\nprobook_choice gpu gpu_us=350/90 cpu_us=1500/200\n')
         info = e.choices(trace, 2)
+        planes = trace.replace('output single', 'output planes')
+        self.assertEqual(e.choices(planes, 2, separate=True), info)
+        with self.assertRaises(ValueError):
+            e.choices(planes, 2)
+        with self.assertRaises(ValueError):
+            e.choices(planes + 'probook_output single\n', 2, separate=True)
         self.assertEqual(info['transfer_p99_us'],1500)
         self.assertEqual(info['transfer_cpu_us'],290)
         self.assertEqual(info['view_pairs_created'], 1)

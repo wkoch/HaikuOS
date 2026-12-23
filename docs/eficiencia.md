@@ -58,9 +58,11 @@ Na rota adaptativa, o relatório de 0.27.0 separa os quadros em quatro grupos. A
 
 | Campo | Destino da conversão |
 | --- | --- |
-| `direct_frames` | O shader escreve na alocação final do navegador. |
+| `direct_frames` | O shader escreve nos planos finais, em uma alocação ou em três. |
 | `staged_frames` | O shader escreve em um buffer intermediário. A CPU copia os três planos finais. |
 | `cpu_host_frames` | O Vulkan entrega Y ao destino e UV a uma área temporária da CPU. |
 | `cpu_staged_frames` | A CPU lê UV diretamente do buffer intermediário. Só Y requer uma cópia antes da montagem da imagem. |
+
+Sem `PROBOOK_VIDEO_TRACE=1`, o decodificador consulta o relógio de CPU da thread durante a calibração e deixa de consultá-lo enquanto usa a rota escolhida. Continua medindo o tempo decorrido de cada transferência para detectar atrasos. Em 600 quadros estáveis, o [teste da política](../tests/adaptive.c) exige 40 quadros com medição de CPU em vez de 600. A troca entre uma alocação e três reinicia a calibração mesmo quando as dimensões e os passos de linha não mudam. Com diagnóstico, todos os quadros continuam medidos. A redução de consultas não é uma medida de economia na bateria.
 
 `view_pairs_created` e `view_pairs_reused` contam pares de vistas Y e UV usados pelo shader. A soma deve coincidir com `gpu_frames`. Essas vistas descrevem as imagens existentes na GPU. Reutilizá-las poupa chamadas ao driver. A contagem não mede tráfego de memória. A rota `direct` do WebRender com janela tem outra função e usa DMA-BUF no Linux.

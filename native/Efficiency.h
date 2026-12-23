@@ -25,6 +25,21 @@ inline double AmdTemperature(const char* text)
     return whole + tenth * 0.1;
 }
 
+struct TargetHits {
+    unsigned Count() const { return __builtin_popcount(mask); }
+    bool Contains(unsigned index) const { return mask & (1u << index); }
+
+    bool Mark(unsigned index)
+    {
+        if (Contains(index)) return false;
+        mask |= 1u << index;
+        return true;
+    }
+
+private:
+    unsigned mask = 0;
+};
+
 struct EnergyWindow {
     double joules = 0, seconds = 0, peak = NAN;
     void Add(double before, double after, double duration)

@@ -5,7 +5,7 @@
      /* Temporary buffer pools */
      AVRefStructPool *tmp;
 +    AVRefStructPool *pb_stage;
-+    unsigned pb_retry;
++    unsigned pb_retry[2];
 +    VkDescriptorSetLayout pb_set;
 +    VkPipelineLayout pb_layout;
 +    VkPipeline pb_pipeline;

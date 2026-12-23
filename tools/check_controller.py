@@ -46,6 +46,21 @@ def check(kit, sanitize=False):
                         ROOT / 'tests/hid_sim.cpp', *sources, '-o', tmp / 'hid'], check=True)
         subprocess.run([tmp / 'hid'], timeout=10, check=True)
 
+        # Round-trip HIDWriter -> HIDParser and the remaining hid_shared files.
+        writerSources = [hid / f'HID{name}.cpp' for name in ('Writer', 'Parser', 'Collection',
+                                                              'Report', 'ReportItem')]
+        subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID',
+                        '-include', 'SupportDefs.h', '-I', ROOT / 'tests/hid', '-I', kit / 'sim',
+                        '-I', hid, '-I', kit, ROOT / 'tests/hid_writer.cpp', *writerSources,
+                        '-o', tmp / 'hidwriter'], check=True)
+        subprocess.run([tmp / 'hidwriter'], timeout=10, check=True)
+
+        subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID',
+                        '-I', ROOT / 'tests/haiku', '-I', kit / 'sim', '-I', hid,
+                        ROOT / 'tests/device_list.cpp', hid / 'DeviceList.cpp',
+                        '-o', tmp / 'devicelist'], check=True)
+        subprocess.run([tmp / 'devicelist'], timeout=10, check=True)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

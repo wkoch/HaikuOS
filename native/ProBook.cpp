@@ -1,3 +1,4 @@
+#include "Efficiency.h"
 #include <Application.h>
 #include <Button.h>
 #include <LayoutBuilder.h>
@@ -98,9 +99,10 @@ public:
     void Reset()
     {
         Capture();
-        hits = 0;
+        if (hits.Count()) Invalidate();
+        else if (presses || releases || right) Invalidate(CountsRect());
+        hits = {};
         presses = releases = right = 0;
-        Invalidate();
     }
 
     void PrepareReport() const
@@ -117,14 +119,14 @@ public:
     {
         char text[100];
         snprintf(text, sizeof(text), "hits=%u primary=%u secondary=%u up=%u",
-            unsigned(__builtin_popcount(hits)), presses, right, releases);
+            hits.Count(), presses, right, releases);
         return text;
     }
 
     void MouseUp(BPoint) override
     {
         ++releases;
-        Invalidate(BRect(0, Bounds().bottom - 25, Bounds().right, Bounds().bottom));
+        Invalidate(CountsRect());
     }
 
     void Draw(BRect update) override
@@ -132,11 +134,12 @@ public:
         BRect frame = Bounds();
         SetHighColor(27, 48, 65);
         FillRoundRect(frame, 8, 8);
-        for (int i = 0; i < 9; ++i) {
+        const bool drawTargets = update.top <= Center(8).y + 22;
+        for (int i = 0; drawTargets && i < 9; ++i) {
             BPoint p = Center(i);
             if (!update.Intersects(BRect(p.x - 22, p.y - 22, p.x + 22, p.y + 22)))
                 continue;
-            bool hit = hits & (1 << i);
+            bool hit = hits.Contains(i);
             SetHighColor(hit ? rgb_color{86, 220, 164, 255}
                              : rgb_color{227, 240, 250, 255});
             FillEllipse(p, 21, 21);
@@ -162,20 +165,28 @@ public:
             ++presses;
         if ((buttons & B_SECONDARY_MOUSE_BUTTON) != 0)
             ++right;
-        Invalidate(BRect(0, Bounds().bottom - 25, Bounds().right, Bounds().bottom));
+        if (buttons & (B_PRIMARY_MOUSE_BUTTON | B_SECONDARY_MOUSE_BUTTON))
+            Invalidate(CountsRect());
         if ((buttons & B_PRIMARY_MOUSE_BUTTON) == 0)
             return;
         for (int i = 0; i < 9; ++i) {
             BPoint p = Center(i);
             if (std::hypot(point.x - p.x, point.y - p.y) <= 21) {
-                hits |= 1 << i;
-                Invalidate(BRect(p.x - 22, p.y - 22, p.x + 22, p.y + 22));
+                if (hits.Mark(i))
+                    Invalidate(BRect(p.x - 22, p.y - 22, p.x + 22, p.y + 22));
                 break;
             }
         }
     }
 
 private:
+    BRect CountsRect() const
+    {
+        BRect frame = Bounds();
+        frame.top = frame.bottom - 25;
+        return frame;
+    }
+
     BPoint Center(int i) const
     {
         return BPoint(32 + (Bounds().Width() - 64) * (i % 3) / 2,
@@ -184,7 +195,7 @@ private:
     unsigned presses = 0, right = 0, releases = 0;
     std::string history[9];
     int used = 0;
-    int hits = 0;
+    TargetHits hits;
 };
 
 class Panel : public BWindow {

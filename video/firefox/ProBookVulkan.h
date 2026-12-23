@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Private libavutil. Transfer NV12 into a single, padded Gecko YUV420P image.
+// Private libavutil. Transfer NV12 into a padded Gecko YUV420P image.
 #include "split.h"
 #include "split_byte_edges.h"
 
@@ -18,17 +18,19 @@ static int pb_pipeline(VulkanDevicePriv *p, VulkanFramesPriv *fp)
 
     if (fp->pb_pipeline)
         return 0;
-    VkDescriptorSetLayoutBinding bindings[3] = {
+    VkDescriptorSetLayoutBinding bindings[5] = {
         { 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
         { 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
         { 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+        { 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+        { 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
     };
     if (!fp->pb_set) {
         VkDescriptorSetLayout set;
         if (vk->CreateDescriptorSetLayout(dev, &(VkDescriptorSetLayoutCreateInfo){
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-            .bindingCount = 3, .pBindings = bindings,
+            .bindingCount = 5, .pBindings = bindings,
         }, alloc, &set) != VK_SUCCESS)
             return AVERROR(ENOSYS);
         fp->pb_set = set;
@@ -124,12 +126,14 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     int borrowed = 0, reused = 0;
     const int w = src->width, h = src->height;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    FFVkBuffer *host = NULL;
+    FFVkBuffer *host[3] = { NULL };
     VkDescriptorImageInfo views[2] = { 0 };
-    VkWriteDescriptorSet writes[3] = { 0 };
+    VkWriteDescriptorSet writes[5] = { 0 };
     VkImageMemoryBarrier2 images[AV_NUM_DATA_POINTERS];
     int count = 0, err = AVERROR(ENOSYS);
-    size_t offset[3], end = 0;
+    const int separate = !!dst->buf[1];
+    size_t offset[3], span[3], end = 0;
+    VkDescriptorBufferInfo dest[3];
     static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
 
     if (!(ctx->extensions & FF_VK_EXT_PUSH_DESCRIPTOR) || !p->compute_qf ||
@@ -138,24 +142,33 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         w <= 0 || h <= 0 || w > hwfc->width || h > hwfc->height ||
         ((w & 7) && !p->feats.vulkan_1_2.storageBuffer8BitAccess) ||
         dst->width != w || dst->height != h ||
-        dst->hw_frames_ctx || !dst->buf[0] || dst->buf[1])
+        dst->hw_frames_ctx || !dst->buf[0] || separate != !!dst->buf[2] || dst->buf[3])
         return AVERROR(ENOSYS);
 
     // Validate the entire device address range before importing the allocation.
     for (int i = 0; i < 3; i++) {
         const int stride = dst->linesize[i], width = i ? (w+1)/2 : w, rows = i ? (h+1)/2 : h;
-        offset[i] = (uintptr_t)dst->data[i] - (uintptr_t)dst->buf[0]->data;
+        const AVBufferRef *buf = dst->buf[separate ? i : 0];
+        size_t start = (uintptr_t)dst->data[i] - (uintptr_t)buf->data;
         if (!dst->data[i] || ((uintptr_t)dst->data[i] & 3) ||
-            stride < width || (stride & 3) || offset[i] < end ||
-            offset[i] > dst->buf[0]->size)
+            stride < width || (stride & 3) || start > buf->size ||
+            (!separate && i && start < end))
             return AVERROR(ENOSYS);
-        size_t span = (size_t)(rows-1)*stride + width;
-        if (span > dst->buf[0]->size - offset[i] || span > UINT32_MAX)
+        span[i] = (size_t)(rows-1)*stride + width;
+        if (span[i] > buf->size - start || span[i] > UINT32_MAX)
             return AVERROR(ENOSYS);
-        end = offset[i] + span;
+        offset[i] = separate ? FFALIGN(end, 4) : start;
+        end = offset[i] + span[i];
+        for (int j = 0; separate && j < i; ++j) {
+            uintptr_t a = (uintptr_t)dst->data[i], b = (uintptr_t)dst->data[j];
+            if (a >= b ? a-b < span[j] : b-a < span[i])
+                return AVERROR(ENOSYS);
+        }
     }
-
-    if (end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
+    end -= offset[0];
+    for (int i = 2; i >= 0; --i)
+        offset[i] -= offset[0];
+    if (end > ctx->props.properties.limits.maxStorageBufferRange)
         return AVERROR(ENOSYS);
     // Shared mappings can be valid for Gecko but ineligible for Vulkan
     // import. Keep the shader and use a pooled host-visible buffer then.
@@ -168,29 +181,48 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
     int ready = pb_pipeline(p, fp) >= 0;
     // Gecko tends to keep the same mapping type for a stream. Avoid a
     // failing host import per frame. Retry periodically and on pool changes.
-    if (ready && attempt && fp->pb_retry) {
-        --fp->pb_retry;
+    if (ready && attempt && fp->pb_retry[separate]) {
+        --fp->pb_retry[separate];
     } else if (ready && attempt) {
         pthread_mutex_unlock(&init_lock);
-        direct = ff_vk_host_map_buffer(ctx, &host, dst->data[0], end - offset[0], dst->buf[0], usage) >= 0;
+        direct = 1;
+        for (int i = 0; i < (separate ? 3 : 1); ++i) {
+            if (ff_vk_host_map_buffer(ctx, &host[i], dst->data[i], separate ? span[i] : end,
+                                      dst->buf[i], usage) < 0) {
+                for (int j = 0; j < i; ++j)
+                    av_refstruct_unref(&host[j]);
+                direct = 0;
+                break;
+            }
+        }
         if (!direct && trace && !strcmp(trace, "1"))
             fprintf(stderr, "probook_import rejected\n");
         pthread_mutex_lock(&init_lock);
-        fp->pb_retry = direct ? 0 : 59;
+        fp->pb_retry[separate] = direct ? 0 : 59;
     }
     if (ready && !direct)
-        ready = ff_vk_get_pooled_buffer(ctx, &fp->pb_stage, &host, usage, NULL,
-            end - offset[0], VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | ctx->host_cached_flag) >= 0;
+        ready = ff_vk_get_pooled_buffer(ctx, &fp->pb_stage, &host[0], usage, NULL,
+            end, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | ctx->host_cached_flag) >= 0;
     pthread_mutex_unlock(&init_lock);
     if (!ready)
         goto done;
 
-    FFVkBuffer *out = host;
-    size_t base = out->virtual_offset;
-    if (base + end - offset[0] > ctx->props.properties.limits.maxStorageBufferRange)
-        goto done;
-    PBSplit args = { w, h, base/4, (base + offset[1] - offset[0])/4,
-        (base + offset[2] - offset[0])/4, dst->linesize[0]/4,
+    FFVkBuffer *out = host[0];
+    uint32_t words[3];
+    for (int i = 0; i < 3; ++i) {
+        FFVkBuffer *buffer = host[direct && separate ? i : 0];
+        size_t base = buffer->virtual_offset + (direct && separate ? 0 : offset[i]);
+        if ((base & 3) || base + span[i] > ctx->props.properties.limits.maxStorageBufferRange)
+            goto done;
+        words[i] = base/4;
+        dest[i] = (VkDescriptorBufferInfo){ buffer->buf, 0, base + span[i] };
+        writes[i+2] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i+2,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1,
+            .pBufferInfo = &dest[i],
+        };
+    }
+    PBSplit args = { w, h, words[0], words[1], words[2], dst->linesize[0]/4,
         dst->linesize[1]/4, dst->linesize[2]/4 };
 
     reused = pb_plane_views(p, src, views, &borrowed);
@@ -204,12 +236,6 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
             .pImageInfo = &views[i],
         };
     }
-    VkDescriptorBufferInfo dest = { out->buf, 0, base + end - offset[0] };
-    writes[2] = (VkWriteDescriptorSet){
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 2,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1,
-        .pBufferInfo = &dest,
-    };
     FFVkExecContext *exec = ff_vk_exec_get(ctx, &fp->compute_exec);
     VkCommandBuffer cmd = exec->buf;
     err = ff_vk_exec_start(ctx, exec);
@@ -229,7 +255,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
         .imageMemoryBarrierCount = count, .pImageMemoryBarriers = images,
     });
-    vk->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_layout, 0, 3, writes);
+    vk->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_layout, 0, 5, writes);
     vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fp->pb_pipeline);
     vk->CmdPushConstants(cmd, fp->pb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(args), &args);
     vk->CmdDispatch(cmd, (args.width+63)/64, (args.rows+7)/8, 1);
@@ -252,7 +278,7 @@ static int pb_transfer(AVHWFramesContext *hwfc, AVFrame *dst, AVFrame *src)
             goto done;
         for (int i = 0; i < 3; i++) {
             const int stride = dst->linesize[i], width = i ? (w+1)/2 : w, rows = i ? (h+1)/2 : h;
-            const uint8_t *plane = out->mapped_mem + (offset[i] - offset[0]);
+            const uint8_t *plane = out->mapped_mem + offset[i];
             if (width == stride)
                 memcpy(dst->data[i], plane, (size_t)width * rows);
             else
@@ -266,7 +292,8 @@ done:
     for (int i = 0; i < 2; i++)
         if (!borrowed && views[i].imageView)
             vk->DestroyImageView(p->p.act_dev, views[i].imageView, p->p.alloc);
-    av_refstruct_unref(&host);
+    for (int i = 0; i < 3; ++i)
+        av_refstruct_unref(&host[i]);
     return err;
 }
 

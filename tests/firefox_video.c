@@ -56,6 +56,17 @@ static int shared_image(AVCodecContext *c, AVFrame *frame, int flags)
     const int pitch = ((frame->width + 63) & ~63) + 64;
     const int stride = ((frame->width/2 + 63) & ~63) + 64;
     const int y = pitch * rows, uv = stride * (rows/2);
+    if (getenv("TEST_PLANES")) {
+        for (int i = 0; i < 3; ++i) {
+            frame->linesize[i] = i ? stride + 64 * (i-1) : pitch;
+            size_t bytes = frame->linesize[i] * (i ? rows/2 : rows) + 256;
+            frame->buf[i] = av_buffer_alloc(bytes);
+            if (!frame->buf[i]) return AVERROR(ENOMEM);
+            memset(frame->buf[i]->data, 0xa5, bytes);
+            frame->data[i] = frame->buf[i]->data + 64 * (i+1);
+        }
+        return 0;
+    }
     const size_t size = 64 + y + 2 * uv + 64;
     frame->buf[0] = timing ? reuse(size) : av_buffer_alloc(size);
     if (!frame->buf[0]) return AVERROR(ENOMEM);
@@ -79,8 +90,9 @@ static int receive(AVCodecContext *c, AVFrame *frame)
             continue;
         }
         const int shared = getenv("TEST_SHARED_IMAGE") != NULL;
-        if (shared) {
-            const AVBufferRef *buf = frame->buf[0];
+        for (int i = 0; shared && i < (getenv("TEST_PLANES") ? 3 : 1); ++i) {
+            const AVBufferRef *buf = frame->buf[i];
+            if (!buf) return AVERROR_INVALIDDATA;
             for (int j = 0; j < 64; ++j)
                 if (buf->data[j] != 0xa5 || buf->data[buf->size-1-j] != 0xa5)
                     return AVERROR_INVALIDDATA;

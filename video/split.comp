@@ -7,29 +7,19 @@
 layout(local_size_x=16, local_size_y=8) in;
 layout(binding=0) uniform texture2D luma;
 layout(binding=1) uniform texture2D chroma;
-layout(binding=2, std430) writeonly buffer Image { uint words[]; };
+layout(binding=2, std430) writeonly buffer Y { uint lumaWords[]; };
+layout(binding=3, std430) writeonly buffer U { uint uWords[]; };
+layout(binding=4, std430) writeonly buffer V { uint vWords[]; };
 #ifdef BYTE_EDGES
-// Alias the destination for the last 1..3 bytes. Each invocation owns
-// a disjoint interval, including the short word before row padding.
-layout(binding=2, std430) writeonly buffer Edges { uint8_t bytes[]; };
+layout(binding=2, std430) writeonly buffer YTail { uint8_t lumaBytes[]; };
+layout(binding=3, std430) writeonly buffer UTail { uint8_t uBytes[]; };
+layout(binding=4, std430) writeonly buffer VTail { uint8_t vBytes[]; };
 #endif
 layout(push_constant) uniform Params {
     uint width, rows;
     uint yOffset, uOffset, vOffset;
     uint yStride, uStride, vStride;
 } p;
-
-void storePixels(uint offset, vec4 pixels, uint count) {
-    uint packed = packUnorm4x8(pixels);
-#ifdef BYTE_EDGES
-    if (count < 4) {
-        for (uint i = 0; i < count; ++i)
-            bytes[offset*4 + i] = uint8_t(packed >> (8*i));
-        return;
-    }
-#endif
-    words[offset] = packed;
-}
 
 void main() {
     uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
@@ -40,7 +30,15 @@ void main() {
     uint count = min(4u, p.width - start);
     for (uint i = 0; i < count; ++i)
         l[i] = texelFetch(luma, pos + ivec2(i,0), 0).r;
-    storePixels(p.yOffset + y*p.yStride + x, l, count);
+    uint yi = p.yOffset + y*p.yStride + x;
+    uint ly = packUnorm4x8(l);
+#ifdef BYTE_EDGES
+    if (count < 4) {
+        for (uint i = 0; i < count; ++i)
+            lumaBytes[yi*4 + i] = uint8_t(ly >> (8*i));
+    } else
+#endif
+    lumaWords[yi] = ly;
 
     uint cw = (p.width+1)/2;
     if (start >= cw || y >= (p.rows+1)/2) return;
@@ -51,6 +49,18 @@ void main() {
         u[i] = uv.r;
         v[i] = uv.g;
     }
-    storePixels(p.uOffset + y*p.uStride + x, u, count);
-    storePixels(p.vOffset + y*p.vStride + x, v, count);
+    uint ui = p.uOffset + y*p.uStride + x;
+    uint vi = p.vOffset + y*p.vStride + x;
+    uint pu = packUnorm4x8(u), pv = packUnorm4x8(v);
+#ifdef BYTE_EDGES
+    if (count < 4) {
+        for (uint i = 0; i < count; ++i) {
+            uBytes[ui*4 + i] = uint8_t(pu >> (8*i));
+            vBytes[vi*4 + i] = uint8_t(pv >> (8*i));
+        }
+        return;
+    }
+#endif
+    uWords[ui] = pu;
+    vWords[vi] = pv;
 }

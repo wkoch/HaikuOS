@@ -41,15 +41,16 @@ def transfers(lines, gpu):
     return counts
 
 
-def choices(trace, count):
+def choices(trace, count, separate=False):
     rows = re.findall(r'^probook_cost (gpu|cpu) wall_us=(\d+) cpu_us=(\d+)$', trace, re.M)
     picks = re.findall(r'^probook_choice (cpu|gpu) gpu_us=\d+/\d+ cpu_us=\d+/\d+$', trace, re.M)
     if len(rows) != count or not picks or 'probook_guard ' in trace:
         raise ValueError('Amostragem adaptativa incompleta ou proteção ativada')
     gpu = sum(path == 'gpu' for path, _, _ in rows)
     lines = trace.splitlines()
-    if (not 0 < gpu < count or
-            lines.count('probook_output single') != count):
+    output = 'probook_output planes' if separate else 'probook_output single'
+    if (not 0 < gpu < count or lines.count(output) != count or
+            sum(line.startswith('probook_output ') for line in lines) != count):
         raise ValueError('Contagem inconsistente das transferências adaptativas')
     host = lines.count('probook_unpack host')
     staged = lines.count('probook_unpack staged')

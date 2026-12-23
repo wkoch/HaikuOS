@@ -9,6 +9,14 @@ int main()
     assert(isnan(DischargeWatts(2, 0, 10000, 11000)));
     assert(isnan(DischargeWatts(3, 0, 10000, 11000)));
     assert(isnan(DischargeWatts(1, 2, 10000, 11000)));
+    TargetHits hits;
+    unsigned redraws = 0;
+    for (unsigned click = 0; click < 900; ++click)
+        redraws += hits.Mark(click % 9);
+    assert(redraws == 9 && hits.Count() == 9);
+    hits = {};
+    assert(hits.Mark(8) && hits.Count() == 1 && hits.Contains(8));
+    assert(!hits.Mark(8));
     EnergyWindow w;
     w.Add(10, 20, 2);
     w.Add(20, NAN, 1);

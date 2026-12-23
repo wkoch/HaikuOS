@@ -325,6 +325,17 @@ int main() {
     assert(!copied && view.draws.size() == 1 && !(view.draws[0] != BRect(0,0,3,0)));
     end(begin(), Rect(32,4,1,1));
     assert(!copied && !view.syncs && gecko.invalid.empty());
+    size = {33,18};
+    dt = begin();
+    assert(dt && copied == 31*16*4 && dt->pixels[0] == 0x55);
+    for (int y = 0; y < 18; ++y) {
+        auto* row = reinterpret_cast<uint32_t*>(dt->pixels + y*dt->stride);
+        for (int x = y < 16 ? 31 : 0; x < 33; ++x)
+            assert(row[x] == GetHaikuPanelColorPixel());
+    }
+    end(dt, corners);
+    size = {31,16};
+    end(begin(), corners);
     window.busy = true;
     end(begin(), Rect(30,12,10,20));
     assert(!copied && !view.syncs && gecko.invalid.size() == 1);

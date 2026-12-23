@@ -29,7 +29,7 @@
  }
 
  already_AddRefed<DrawTarget> HaikuWindowBuffer::StartRemoteDrawingInRegion(
-@@ -38,34 +38,35 @@
+@@ -38,59 +38,58 @@
    int32_t width = aClientSize.width;
    int32_t height = aClientSize.height;
 
@@ -70,17 +70,44 @@
 +    uint8_t* dstBits = static_cast<uint8_t*>(mBitmap->Bits());
 +    int32_t dstStride = mBitmap->BytesPerRow();
 
-     for (int32_t y = 0; y < height; ++y) {
-       uint32_t* row = reinterpret_cast<uint32_t*>(dstBits + y * dstStride);
-       std::fill_n(row, width, bgPixel);
-     }
-
+-    for (int32_t y = 0; y < height; ++y) {
+-      uint32_t* row = reinterpret_cast<uint32_t*>(dstBits + y * dstStride);
+-      std::fill_n(row, width, bgPixel);
+-    }
+-
 -    BBitmap* srcBitmap = mFrontBitmap ? mFrontBitmap : oldBitmap;
-+    BBitmap* srcBitmap = oldBitmap;
-     if (srcBitmap && srcBitmap->IsValid() && srcBitmap->Bits()) {
-       int32_t srcWidth = int32_t(srcBitmap->Bounds().Width()) + 1;
-       int32_t srcHeight = int32_t(srcBitmap->Bounds().Height()) + 1;
-@@ -85,12 +86,14 @@
+-    if (srcBitmap && srcBitmap->IsValid() && srcBitmap->Bits()) {
+-      int32_t srcWidth = int32_t(srcBitmap->Bounds().Width()) + 1;
+-      int32_t srcHeight = int32_t(srcBitmap->Bounds().Height()) + 1;
+-
+-      int32_t copyW = std::min(width, srcWidth);
+-      int32_t copyH = std::min(height, srcHeight);
+-
+-      uint8_t* srcBits = static_cast<uint8_t*>(srcBitmap->Bits());
+-      int32_t srcStride = srcBitmap->BytesPerRow();
+-
+-      for (int32_t y = 0; y < copyH; ++y) {
+-        memcpy(dstBits + y * dstStride, srcBits + y * srcStride, copyW * 4);
+-      }
+-    }
++    int32_t copyW = 0, copyH = 0;
++    if (oldBitmap && oldBitmap->IsValid() && oldBitmap->Bits()) {
++      copyW = std::min(width, int32_t(oldBitmap->Bounds().Width()) + 1);
++      copyH = std::min(height, int32_t(oldBitmap->Bounds().Height()) + 1);
++      auto* srcBits = static_cast<uint8_t*>(oldBitmap->Bits());
++      int32_t srcStride = oldBitmap->BytesPerRow();
++      for (int32_t y = 0; y < copyH; ++y) {
++        memcpy(dstBits + size_t(y) * dstStride, srcBits + size_t(y) * srcStride,
++               size_t(copyW) * 4);
++      }
++    }
++    for (int32_t y = copyW == width ? copyH : 0; y < height; ++y) {
++      int32_t first = y < copyH ? copyW : 0;
++      auto* row = reinterpret_cast<uint32_t*>(dstBits + size_t(y) * dstStride);
++      std::fill_n(row + first, width - first, bgPixel);
++    }
+
+     delete oldBitmap;
    }
 
    IntSize size(width, height);
@@ -98,7 +125,7 @@
  }
 
  void HaikuWindowBuffer::EndRemoteDrawingInRegion(
-@@ -99,93 +102,106 @@
+@@ -99,93 +98,106 @@
      HaikuView* aView,
      DrawTarget* aDrawTarget,
      const LayoutDeviceIntRegion& aInvalidRegion) {

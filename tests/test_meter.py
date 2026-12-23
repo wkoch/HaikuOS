@@ -35,6 +35,11 @@ int main() {
     assert(MeterRange<float>(voice, sizeof(voice), 1, 1) == 750);
     int32_t quiet[] = {0, 0, 0};
     assert(MeterRange<int32_t>(quiet, sizeof(quiet), 1, 2147483648.) == 0);
+    // Out-of-range samples are ignored, not folded into the excursion.
+    float clipped[] = {0, 2.0f, -0.5f, 0};
+    assert(MeterRange<float>(clipped, sizeof(clipped), 1, 1) == 500);
+    // A channel count above 64 is rejected without reading.
+    assert(MeterRange<float>(voice, sizeof(voice), 65, 1) == 0);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

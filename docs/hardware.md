@@ -212,6 +212,10 @@ O touchpad e a tela compartilham o código de leitura HID. Um consumidor pode re
 
 O [patch de notificação](../patches/0012-elan-notify.patch) devolve o destinatário ao agendador. O agendador libera o bloqueio antes de acordá-lo e evita a notificação quando ele próprio já retirou o pacote. O [simulador](../tests/wait_sim.cpp) exercita essa ordem em 512 entregas entre consumidores, com uma leitura de barramento por pacote e sem espera de repetição. Os testes de repouso e de interrupção continuam valendo. A correção elimina essa oportunidade de atraso. As travadas de cerca de um segundo observadas no notebook continuam sem causa confirmada.
 
+## Fim da leitura direta no AMDI0010
+
+Após retirar o último byte da fila de recepção, o [driver](../native/ProBookRead.h) verifica de novo o estado do controlador e o prazo da operação. Antes, um aborto ou atraso durante a leitura do último lote podia passar por sucesso. O [simulador](../tests/pch_sim.cpp) injeta as duas falhas no início, no meio e no fim desse lote. O teste não mede a frequência dessas falhas no ProBook.
+
 ## Leituras lentas do ELAN em 0.27.0
 
 Quando a consulta ao barramento I²C consome todo o intervalo programado, o [leitor de relatórios](../patches/0013-elan-overdue.patch) pode tentar novamente assim que a leitura termina. No simulador, consultas de 9 e 12 ms terminam sem os 3 ms adicionais. Se outro leitor ocupa a trava e ainda não existe prazo de consulta, a espera limitada e a notificação continuam ativas. A simulação não explica, por si só, as pausas de cerca de um segundo relatadas no HP.

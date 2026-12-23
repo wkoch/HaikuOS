@@ -214,5 +214,17 @@ int main() {
     dt.size={640,360};
     c.BeginFrame();
     assert(c.RequestFullRender() && !c.RequestFullRender());
+    c.widget.unavailable=false;
+    for (bool direct : {true, false}) {
+        dt.lockable=direct;
+        c.BeginFrame();
+        dt.size=direct ? Size(320,180) : Size(640,360);
+        assert(!c.AllocateMappedBuffer(nullptr,0));
+        assert(!dt.locked && !mapped && !c.mDT && c.RequestFullRender());
+        c.BeginFrame();
+        assert(c.RequestFullRender() && c.AllocateMappedBuffer(nullptr,0));
+        c.CommitMappedBuffer(true);
+    }
+    assert(c.widget.cancelled==5);
 #endif
 }

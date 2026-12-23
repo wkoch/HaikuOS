@@ -139,8 +139,8 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src, int cpu, i
     const int adaptive = cpu < 0;
     if (adaptive)
         cpu = pb_plan(&c->internal->pb_adaptive, src->width, src->height,
-                      dst->linesize[0], dst->linesize[1], dst->linesize[2]);
-    if (!dst->buf[1] && !cpu) {
+                      dst->linesize[0], dst->linesize[1], dst->linesize[2], !!dst->buf[1]);
+    if (!cpu) {
         ret = av_hwframe_transfer_data(dst, src, 0);
         if (ret != AVERROR(ENOSYS))
             return ret;
@@ -163,23 +163,25 @@ static int pb_route(AVCodecContext *c, AVFrame *dst, AVFrame *src)
         return pb_download(c, dst, src, cpu, &used);
     PBAdaptive *s = &c->internal->pb_adaptive;
     int trace = pb_switch("PROBOOK_VIDEO_TRACE");
+    int sample = pb_sample_cpu(s, trace);
     int64_t start = pb_time(CLOCK_MONOTONIC);
-    int64_t active = pb_time(CLOCK_THREAD_CPUTIME_ID);
+    int64_t active = sample ? pb_time(CLOCK_THREAD_CPUTIME_ID) : 0;
     int ret = pb_download(c, dst, src, -1, &used);
     if (ret < 0) {
         if (ret == AVERROR_EXTERNAL) pb_hold(c, src->width, src->height, 1);
         return ret;
     }
-    int64_t finish = pb_time(CLOCK_THREAD_CPUTIME_ID);
+    int64_t finish = sample ? pb_time(CLOCK_THREAD_CPUTIME_ID) : 0;
     int64_t stop = pb_time(CLOCK_MONOTONIC);
-    if (active < 0 || start < 0 || finish < active || stop < start ||
-        stop-start > UINT32_MAX || finish-active > UINT32_MAX)
+    if (start < 0 || stop < start || stop-start > UINT32_MAX)
+        return ret;
+    if (pb_stalled(s, stop-start))
+        pb_hold(c, src->width, src->height, 1);
+    if ((!sample && !s->cooldown) || active < 0 || finish < active || finish-active > UINT32_MAX)
         return ret;
     if (trace)
         fprintf(stderr, "probook_cost %s wall_us=%u cpu_us=%u\n",
                 used ? "cpu" : "gpu", (unsigned)(stop-start), (unsigned)(finish-active));
-    if (pb_stalled(s, stop-start))
-        pb_hold(c, src->width, src->height, 1);
     if (pb_observe(s, used, stop-start, finish-active) && trace) {
         fprintf(stderr, "probook_choice %s gpu_us=%u/%u cpu_us=%u/%u\n",
             s->winner ? "cpu" : "gpu", s->wall[0][4], s->cpu[0][4],

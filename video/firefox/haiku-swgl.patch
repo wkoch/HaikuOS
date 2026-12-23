@@ -19,7 +19,21 @@
      gfxCriticalNoteOnce
          << "RenderCompositorSWGL failed mapping default framebuffer, no dt";
      return false;
-@@ -87,7 +90,14 @@
+@@ -82,12 +85,28 @@
+   }
++#ifdef MOZ_WIDGET_HAIKU
++  if (mDT->GetSize() != GetBufferSize().ToUnknownSize()) {
++    mRequestFullRender = true;
++    mDirtyRegion.SetEmpty();
++    mWidget->EndRemoteDrawingInRegion(mDT, mDirtyRegion);
++    ClearMappedBuffer();
++    return false;
++  }
++#endif
+   // Attempt to lock the underlying buffer directly from the draw target.
+   // Verify that the size at least matches what the widget claims and that
+   // the format is BGRA8 as SWGL requires.
+   uint8_t* data = nullptr;
    gfx::IntSize size;
    int32_t stride = 0;
    gfx::SurfaceFormat format = gfx::SurfaceFormat::UNKNOWN;
@@ -35,7 +49,7 @@
        (format != gfx::SurfaceFormat::B8G8R8A8 &&
         format != gfx::SurfaceFormat::B8G8R8X8)) {
      // We tried to lock the DT and it succeeded, but the size or format
-@@ -98,6 +108,10 @@
+@@ -98,6 +117,10 @@
    LayoutDeviceIntRect bounds = mDirtyRegion.GetBounds();
    // If locking succeeded above, just use that.
    if (data) {
@@ -46,7 +60,7 @@
      mMappedData = data;
      mMappedStride = stride;
      // Disambiguate whether the widget's draw target has its origin at zero or
-@@ -127,6 +141,10 @@
+@@ -127,6 +150,10 @@
      }
      gfx::DataSourceSurface::MappedSurface map = {nullptr, 0};
      if (!mSurface || !mSurface->Map(gfx::DataSourceSurface::READ_WRITE, &map)) {
@@ -57,7 +71,7 @@
        // We failed mapping the data surface, so need to cancel the frame.
        mWidget->EndRemoteDrawingInRegion(mDT, mDirtyRegion);
        ClearMappedBuffer();
-@@ -238,6 +256,14 @@
+@@ -238,6 +265,14 @@
    }
    mDT->Flush();
 
@@ -72,7 +86,7 @@
    // Done with the DT. Hand it back to the widget and clear out any trace of it.
    mWidget->EndRemoteDrawingInRegion(mDT, mDirtyRegion);
    mDirtyRegion.SetEmpty();
-@@ -264,8 +290,8 @@
+@@ -264,8 +299,8 @@
  #if defined(MOZ_WIDGET_ANDROID)
    // XXX Add partial present support.
    return true;
@@ -83,7 +97,7 @@
    if (mRequestFullRender) {
      mRequestFullRender = false;
      return true;
-@@ -279,7 +305,7 @@
+@@ -279,7 +314,7 @@
  void RenderCompositorSWGL::Pause() {}
 
  bool RenderCompositorSWGL::Resume() {

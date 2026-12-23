@@ -114,6 +114,12 @@ probook-video --present
 
 O código de saída 77 indica recurso indisponível. A indicação `readback=0` refere-se ao aplicativo. O caminho interno da apresentação no Mesa e a janela de uma página do Firefox precisam de medidas próprias.
 
+## Planos independentes no FFmpeg privado
+
+O shader pode escrever Y, U e V em três buffers distintos, com posições e passos de linha próprios. Quando o alocador entrega uma imagem única, os três descritores compartilham uma importação. Se alguma importação for recusada, o código libera as anteriores e usa um único buffer intermediário. A espera antes de tentar de novo é independente para cada tipo de alocação.
+
+`python3 tools/firefox_codec.py` simula os dois alocadores e compara os pixels e tempos com a decodificação por software. Verifica também as margens das linhas e as mudanças de resolução em VP9. O modo sem diagnóstico confere a saída sem exigir marcadores. A simulação de três alocações não significa que o Gecko as use na página: o teste do Firefox continua exigindo a confirmação de memória compartilhada pelo próprio navegador.
+
 ## Conversão NV12 em 0.27.0
 
 O par privado libavcodec e libavutil compartilha a função síncrona `av_probook_download`. A rotina [ProBookCPU.h](firefox/ProBookCPU.h) consome as linhas UV enquanto o buffer ainda está mapeado. A compilação carrega as bibliotecas privadas apenas para o laboratório. O FFmpeg do sistema permanece intacto.
