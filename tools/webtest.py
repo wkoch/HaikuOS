@@ -29,12 +29,16 @@ def check_texture(value):
         raise RuntimeError(f'WebGL video texture mismatch: {value}')
 
 
-def check_video(samples):
+def check_video(samples, minute=False):
     if set(samples) != {'h264', 'vp9', 'av1'}:
         raise RuntimeError('Missing video tests')
     for codec, sample in samples.items():
-        if (sample['status'] != 'played' or sample['total'] != 300
-                or not 0 <= sample['dropped'] < 300 or sample['ms'] < 4500):
+        long_clip = minute and codec == 'vp9'
+        frames = 3600 if long_clip else 300
+        if (sample['status'] != 'played' or sample['total'] != frames
+                or not 0 <= sample['dropped'] < frames or sample['ms'] < (59500 if long_clip else 4500)
+                or (long_clip and (not 42000 <= sample.get('after42', 0) < 60000
+                                   or sample.get('media_ms') != 60000))):
             raise RuntimeError(f'Incomplete playback: {codec}')
 
 
@@ -92,8 +96,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         mime, name = FILES[self.path]
+        if name == 'vp9.webm' and self.server.minute:
+            name = 'minute.webm'
         data = Path(name).read_bytes()
         self.send_response(200)
+        if name == 'minute.webm':
+            self.send_header('X-ProBook-Minute', '1')
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
@@ -127,7 +135,8 @@ class Handler(BaseHTTPRequestHandler):
             load = load_percent(self.server.started, self.server.end)
             print(f"video {codec} status={result['status']} "
                   f"total={result['total']} dropped={result['dropped']} "
-                  f"ms={result['ms']} vm_cpu={load:.1f}%", flush=True)
+                  f"ms={result['ms']} vm_cpu={load:.1f}% "
+                  f"after42={result.get('after42', 0)} media_ms={result.get('media_ms', 0)}", flush=True)
             self.server.video[codec] = result
         else:
             self.server.result = result
@@ -144,6 +153,7 @@ def run():
         server.requests = []
         server.started = None
         server.video = {}
+        server.minute = Path('minute.webm').is_file()
         server.motion = None
         server.idle = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -163,7 +173,7 @@ def run():
         with open('firefox.log', 'w') as log:
             firefox = subprocess.Popen(launch(''), stdout=log, stderr=log)
             try:
-                for _ in range(120):
+                for _ in range(190 if server.minute else 120):
                     if server.done.wait(1):
                         break
                     if _ == 16 and (profile/'extensions.json').exists():
@@ -186,7 +196,9 @@ def run():
                 print('firefox reader idle OK', flush=True)
                 check_texture(result.get('texture'))
                 print('firefox normal texture OK', flush=True)
-                check_video(server.video)
+                check_video(server.video, server.minute)
+                if server.minute:
+                    print('firefox continuous vp9 OK', flush=True)
                 print('firefox normal webgl h264 vp9 av1 OK', flush=True)
                 load = load_percent(server.started, server.end)
                 hz = 1000*result['frames']/result['ms']

@@ -73,7 +73,7 @@ def keyboard_test(work):
             media.tap(execute, x, y, width, height)
 
 
-def reader_test(monitor, work, results, label, vm):
+def reader_test(monitor, work, results, label, vm, minute=False):
     """Switch the article theme, restore automatic mode and exercise both actions."""
     with media.tablet(work) as (execute, width, height):
         for step, color in [('blog', '934627'), ('news', 'a02824')]:
@@ -116,10 +116,9 @@ def reader_test(monitor, work, results, label, vm):
                         {'type': 'abs', 'data': {'axis': 'y', 'value': 15000}}])
                     print(label, step, 'clique', x, y+17, flush=True)
                     if step == 'blog':
-                        # The next action appears only after three 5 s clips,
-                        # a 3 s settle, 4 s of CSS and 4 s of Canvas. Stop
-                        # copying 4K screenshots while the videos play.
-                        time.sleep(25)
+                        # Avoid copying 4K screenshots during playback. The
+                        # minute-long VP9 stream adds 55 s to this sequence.
+                        time.sleep(80 if minute else 25)
                     break
                 time.sleep(1)
             else:
@@ -192,12 +191,16 @@ def _boot(image, bus, cache, results, failed):
         subprocess.run(['mkfs.fat', '-F32', '-n', 'PROBOOK', exchange], check=True)
         subprocess.run([mcopy, '-i', exchange, Path(__file__).with_name('smoke.sh'), '::'], check=True)
         replay = experimental and bus == 'nvme'
+        minute = replay and os.getenv('PROBOOK_MINUTE_VP9') == '1'
         if replay:
             video = work / 'probe.webm'
             subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i',
                             'testsrc2=duration=1:size=160x90:rate=12', '-an', '-c:v', 'libvpx',
                             '-b:v', '70k', '-threads', '1', video], check=True)
             samples = video_samples.generate(work)
+            if minute:
+                long_clip = video_samples.minute_vp9(work/'vp9.webm')
+                samples.append(long_clip.rename(work/'minute.webm'))
             subprocess.run([mcopy, '-i', exchange, video, *samples, Path(__file__).with_name('web.html'),
                             Path(__file__).with_name('webtest.py'), '::'], check=True)
         device = 'nvme,serial=PROBOOKTEST' if bus == 'nvme' else 'usb-storage'
@@ -238,7 +241,7 @@ def _boot(image, bus, cache, results, failed):
                             break
                         media.key(monitor, key)
                     if replay:
-                        reader_test(monitor, work, results, label, vm)
+                        reader_test(monitor, work, results, label, vm, minute)
                     if experimental and bus == 'usb' and vm.poll() is None:
                         panel_test(monitor, work, results, label)
                     try:
@@ -257,6 +260,8 @@ def _boot(image, bus, cache, results, failed):
         report = (work / 'report.txt').read_text()
         failed.write_text(status + report)
         check_status(status, bus, experimental)
+        if minute and 'firefox continuous vp9 OK' not in status.splitlines():
+            raise RuntimeError('Faltou a passagem de um minuto no Firefox')
         if replay:
             if 'audio_replay sent' not in status.splitlines():
                 raise RuntimeError('O Haiku não confirmou o envio do trecho gravado.')

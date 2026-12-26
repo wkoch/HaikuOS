@@ -164,6 +164,11 @@ def summary(playback, bridge=()):
             if value is not None and (type(value) not in (int, float) or not 0 <= value < math.inf):
                 raise ValueError('Métrica inválida')
         route = row['route']
+        if row['clip'] == 'vp9-minute' and (
+                route not in ('copy', 'direct') or row['total'] != 3600 or row['ms'] != 60000
+                or type(row.get('after42')) is not int or not 42000 <= row['after42'] < 60000
+                or type(row.get('texture_pairs')) is not int or not 0 < row['texture_pairs'] <= 3600):
+            raise ValueError('Reprodução contínua incompleta')
         if route not in ('software', 'adaptive', 'bridge', 'copy', 'direct'):
             raise ValueError('Rota desconhecida')
         # Older reports have only gpu_frames and cpu_frames.

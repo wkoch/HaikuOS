@@ -41,7 +41,9 @@ const report = async data => {
     if (data.ok) location.href = '/remember';
 };
 async function playback(codec, file) {
-    const blob = await (await fetch('/' + file)).blob();
+    const response = await fetch('/' + file);
+    const minute = response.headers.get('X-ProBook-Minute') === '1';
+    const blob = await response.blob();
     const src = URL.createObjectURL(blob);
     const sample = {codec, status:'unsupported', total:0, dropped:0, ms:0};
     video.style.width = 'min(960px, 90vw)';
@@ -49,13 +51,19 @@ async function playback(codec, file) {
     label.textContent = 'Firefox · ' + codec.toUpperCase() + ' · 1080p60';
     await fetch('/start');
     const start = performance.now();
-    let timer;
+    let timer, callback;
+    function observe(time, frame) {
+        if (frame.mediaTime >= 42)
+            sample.after42 = Math.round(1000 * frame.mediaTime);
+        else callback = video.requestVideoFrameCallback(observe);
+    }
     try {
         await new Promise((resolve, reject) => {
             video.onended = resolve;
             video.onerror = () => reject(Error('decode'));
-            timer = setTimeout(() => reject(Error('timeout')), 12000);
+            timer = setTimeout(() => reject(Error('timeout')), minute ? 85000 : 12000);
             video.src = src;
+            if (minute) callback = video.requestVideoFrameCallback(observe);
             video.play().catch(reject);
         });
         const quality = video.getVideoPlaybackQuality();
@@ -71,6 +79,8 @@ async function playback(codec, file) {
         sample.status = e.message === 'timeout' ? 'timeout' : 'failed';
     } finally {
         clearTimeout(timer);
+        if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+        sample.media_ms = Math.round(1000 * video.currentTime);
         sample.ms = Math.round(performance.now()-start);
         await fetch('/video', {method:'POST', body:JSON.stringify(sample)});
         video.onended = video.onerror = null;

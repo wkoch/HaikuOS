@@ -20,3 +20,13 @@ def generate(folder, include_hevc=False):
                         '-threads', '4', path], timeout=180, check=True)
         files.append(path)
     return files
+
+
+def minute_vp9(clip):
+    """One continuous minute from the five-second stream, with no seek or re-encode."""
+    folder = clip.parent/'minute'
+    folder.mkdir(exist_ok=True)
+    video = folder/'vp9.webm'
+    subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-stream_loop','11','-i',clip,
+                    '-an','-c','copy','-y',video], check=True, timeout=60)
+    return video

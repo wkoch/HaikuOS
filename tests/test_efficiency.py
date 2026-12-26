@@ -112,6 +112,29 @@ class Efficiency(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(report, trace.replace('software', 'vulkan', 1), software=True)
 
+    def test_continuous_vp9(self):
+        from tools.firefox_playback import validate
+        report = dict(width=1920, height=1080, ms=60000, total=3600, after42=42017,
+                      dropped=3, bright=True, dark=True)
+        trace = 'probook_ffmpeg vp9 gecko 1920x1080 vulkan\n'*3600
+        self.assertEqual(validate(report, trace, 'vp9', native=True, minute=True), 3)
+        for change in ({'ms':42000}, {'after42':None}, {'after42':41999}, {'total':3599}):
+            with self.assertRaises(ValueError):
+                validate(dict(report, **change), trace, 'vp9', native=True, minute=True)
+        with self.assertRaises(ValueError):
+            validate(report, trace.replace('gecko','software',1), 'vp9', native=True, minute=True)
+
+    def test_minute_report(self):
+        a = dict(clip='vp9-minute', route='direct', total=3600, dropped=2, ms=60000,
+                 after42=42017, checksum=12, texture_pairs=3598, startup_frames=60,
+                 startup_dropped=1, steady_frames=3540, steady_dropped=1, sample_s=60)
+        b = dict(a, route='copy')
+        self.assertEqual(e.summary([a,b])['direct']['steady_frames'], 3540)
+        for change in ({'texture_pairs':0}, {'texture_pairs':3601}, {'after42':True},
+                       {'after42':41999}, {'ms':5000}):
+            with self.assertRaises(ValueError):
+                e.summary([dict(a, **change),dict(b, **change)])
+
     def test_paired_summary(self):
         a = dict(clip='vp9', route='copy', total=300, dropped=5, ms=5000, checksum=66,
                  startup_frames=60, startup_dropped=4, steady_frames=240, steady_dropped=1,

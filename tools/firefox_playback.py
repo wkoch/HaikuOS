@@ -21,11 +21,13 @@ PAGE = b'''<!doctype html><meta charset=utf-8><video muted></video><script>
     v.src = URL.createObjectURL(await (await fetch("clip")).blob());
     const ended = new Promise((resolve, reject) => {v.onended=resolve; v.onerror=reject;});
     const sizes = [], gaps = [];
-    let last, callbacks = 0, startup;
+    let last, callbacks = 0, startup, after42;
     const steady = [];
     function observe(time, frame) {
         const size = frame.width + "x" + frame.height;
         if (sizes.at(-1) !== size) sizes.push(size);
+        if (!after42 && frame.mediaTime >= 42)
+            after42 = Math.round(frame.mediaTime * 1000);
         if (last !== undefined) gaps.push(time-last);
         // The first presented frame crossing 1s can be late. Record the
         // actual boundary and counter, never assume exactly 60 frames.
@@ -50,7 +52,9 @@ PAGE = b'''<!doctype html><meta charset=utf-8><video muted></video><script>
     const qms = p => gaps.length ? Math.round(gaps[Math.ceil(gaps.length*p)-1]*100)/100 : null;
     steady.sort((a,b) => a-b);
     const steady_p99_ms = steady.length ? Math.round(steady[Math.ceil(steady.length*.99)-1]*100)/100 : null;
-    const report = {sizes,callbacks,startup,steady_p99_ms,callback_p95_ms:qms(.95),callback_p99_ms:qms(.99),width:v.videoWidth,height:v.videoHeight,ms:Math.round(1000*v.currentTime),
+    const report = {sizes,callbacks,startup,after42,steady_p99_ms,
+        steady_max_ms:steady.length ? Math.round(steady.at(-1)*100)/100 : null,
+        callback_p95_ms:qms(.95),callback_p99_ms:qms(.99),width:v.videoWidth,height:v.videoHeight,ms:Math.round(1000*v.currentTime),
         checksum:pixels.reduce((h,v)=>Math.imul(h^v,16777619)>>>0,2166136261),
         total:q.totalVideoFrames, dropped:q.droppedVideoFrames,
         bright:pixels.some((x,i)=>i%4===0 && x>180), dark:pixels.some((x,i)=>i%4===0 && x<50)};
@@ -60,7 +64,10 @@ PAGE = b'''<!doctype html><meta charset=utf-8><video muted></video><script>
 </script>'''
 
 
-def validate(result, trace, codec='h264', native=False, dimensions=None, software=False):
+def validate(result, trace, codec='h264', native=False, dimensions=None, software=False, minute=False):
+    if minute and (codec != 'vp9' or not native or dimensions or
+                   type(result.get('after42')) is not int or not 42000 <= result['after42'] < 60000):
+        raise ValueError('O teste VP9 não confirmou apresentação após 42 segundos')
     if software and (native or dimensions):
         raise ValueError('O controle por software requer o mesmo perfil sem janela')
     if dimensions:
@@ -73,8 +80,8 @@ def validate(result, trace, codec='h264', native=False, dimensions=None, softwar
         backend = 'gecko 1920x1080 vulkan' if native else 'vulkan 1920x1080 yuv420p'
         if software:
             backend = 'software 1920x1080 yuv420p'
-        frames = [f'probook_ffmpeg {codec} {backend}']*300
-        width, height, duration = 1920, 1080, 5000
+        frames = [f'probook_ffmpeg {codec} {backend}']*(3600 if minute else 300)
+        width, height, duration = 1920, 1080, 60000 if minute else 5000
     if (result.get('width') != width or result.get('height') != height or
             result.get('ms') != duration or result.get('total') != len(frames) or
             not result.get('bright') or not result.get('dark') or
@@ -103,7 +110,7 @@ def verify_shared(trace, require_gpu=False):
         raise ValueError(f'Esperava uma única alocação UV em 1080p, obtive {len(allocations)}')
 
 
-def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None, metrics=None, software=False, bridge=False):
+def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None, metrics=None, software=False, bridge=False, minute=False):
     prefix = '/'+secrets.token_hex(16)+'/'
     page = prefix + ('?adaptive' if dimensions else '')
     received = Event()
@@ -161,7 +168,7 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
             Thread(target=server.serve_forever,daemon=True).start()
             try:
                 next_sample = 0
-                deadline = time.monotonic() + 45
+                deadline = time.monotonic() + (100 if minute else 45)
                 while time.monotonic() < deadline:
                     if metrics is not None and started.is_set() and time.monotonic() >= next_sample:
                         meter.sample(process.pid)
@@ -179,7 +186,7 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
                     except subprocess.TimeoutExpired:
                         process.kill()
         trace = log.read_text(errors='replace')
-        dropped = validate(result, trace, 'vp9' if dimensions else clip.stem, native, dimensions, software)
+        dropped = validate(result, trace, 'vp9' if dimensions else clip.stem, native, dimensions, software, minute)
         result.update(efficiency.phases(result))
         del result['startup']
         if not result.get('callbacks') or result.get('callback_p99_ms') is None:

@@ -437,10 +437,17 @@ if __name__ == '__main__':
                         help="Comparar exportação direta e cópia DRM no Firefox Linux com Weston")
     parser.add_argument("--bridge", action="store_true",
                         help="Testar no Firefox um consumidor Vulkan em outro dispositivo lógico")
+    parser.add_argument("--minute-vp9", type=Path, metavar="JSON",
+                        help="Comparar 60 s de VP9 contínuo em duas rotas do Gecko no Weston")
     parser.add_argument("--metrics", type=Path, help="Salvar métricas por clipe em JSON")
     args = parser.parse_args()
     if args.measure_ipc:
         args.surfaces = True
+    if args.minute_vp9:
+        if not args.firefox:
+            parser.error("--minute-vp9 requer --firefox")
+        if args.metrics and args.minute_vp9.resolve() == args.metrics.resolve():
+            parser.error("Use arquivos distintos para --minute-vp9 e --metrics")
     if args.metrics and not args.firefox:
         parser.error("--metrics requer --firefox")
     metrics = [] if args.metrics else None
@@ -500,6 +507,11 @@ if __name__ == '__main__':
             if args.webrender and file.stem != 'av1':
                 import webrender
                 webrender.compare(firefox_playback.run, original, folder/'codec', file, metrics=metrics)
+        if args.minute_vp9:
+            import webrender
+            rows = webrender.minute(firefox_playback.run, original, folder/'codec', folder/'vp9.webm')
+            efficiency.summary(rows)
+            args.minute_vp9.write_text(json.dumps(dict(schema=1, playback=rows), indent=2)+'\n')
         dimensions = adaptive_vp9(folder,args.surfaces)
         if args.webrender:
             webrender.compare(firefox_playback.run, original, folder/'codec',

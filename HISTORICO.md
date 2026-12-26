@@ -5,6 +5,7 @@
 - O FFmpeg privado do Firefox permite compartilhar a imagem NV12 com outro dispositivo lógico Vulkan. A opção fica desligada por padrão. O apresentador entre processos agora usa a seleção de GPU do decodificador do navegador.
 - A conversão por CPU passa a espaçar tentativas de importar memória. O relatório distingue as tentativas evitadas e as superfícies reutilizadas.
 - O driver ELAN seleciona o tratamento de toques conforme a versão do Haiku. O painel informa se não conseguiu persistir a escolha de energia. O comparador distingue agendador e registro do AMD P-States.
+- O teste opcional de um minuto verifica VP9 Full HD no Haiku em QEMU e a exportação direta no Gecko do Linux.
 - [Resultados e limitações por ambiente](docs/validacao.md#resultados-de-0300).
 
 ## 0.29.0 (2026-12-24)

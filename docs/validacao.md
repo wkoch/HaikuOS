@@ -268,9 +268,15 @@ A rota adaptativa evitou 579 tentativas de importação. Ainda houve passagem po
 
 **WebRender em Wayland.** Em outra série, o Gecko com DMA-BUF registrou 41 descartes em 2.160 quadros com cópia e 36 em 2.160 com exportação direta. Após o primeiro segundo de cada vídeo houve 10 e 13 descartes, respectivamente. A CPU ficou em 589,5 e 591,7 ms/s. Os resultados não demonstram vantagem consistente em fluidez.
 
+**VP9 contínuo no Linux.** Em [duas passagens de um minuto](vp9-minuto-0.30.0.json), o Gecko importou as 3.600 superfícies Full HD em cada rota. Na exportação direta houve três descartes no início e zero nos 3.540 quadros seguintes. Com cópia houve quatro no início e um depois. As assinaturas dos pixels finais coincidiram. A CPU da sessão foi de 206,7 ms/s na exportação direta e 200,6 ms/s com cópia. A medição ocorreu sob carga variável. O arquivo local reúne doze repetições do mesmo trecho sem trocar de fonte. Esse teste não reproduz streaming adaptativo, rede ou scripts do YouTube.
+
 **Vulkan e recuperação.** Com validação de sincronização, o apresentador independente conferiu pixels e tempos de H.264, HEVC e VP9, inclusive entre processos. Outros 180 quadros de VP9 passaram por seis trechos com mudanças de resolução. Ao recusar a primeira importação em teste isolado, o FFmpeg voltou à rota local uma única vez. Os 300 quadros VP9 e seus tempos corresponderam à referência.
 
+Uma passagem adicional pelo executável `tests/firefox_video.c` limitou o processo a 128 descritores abertos. Tanto a rota adaptativa como a rota com segundo dispositivo coincidiram com a referência por software nos 3.600 quadros do VP9 de um minuto, incluindo os tempos. Com o segundo dispositivo houve cinco importações e 3.595 reutilizações. O alocador desse teste é sintético. A passagem no Firefox real registrou transferências intermediárias.
+
 **Haiku em QEMU.** As duas imagens beta 6 iniciaram por USB e NVMe. Uma execução do teste AV1 atingiu o limite de 12 segundos. A repetição com as mesmas imagens e o mesmo limite passou, sem causa estabelecida. O perfil temporário de teste habilita AV1 explicitamente. A simulação do touchpad passou nas duas revisões do complemento do Haiku, com verificação de memória e comportamento indefinido.
+
+No ensaio contínuo da beta 6 em QEMU, o Firefox 161 registrou uma notificação de apresentação em 42.000 ms e terminou o VP9 em 60.000 ms de mídia, com um descarte em 3.600 quadros. A reprodução levou 60.118 ms e a CPU média da VM ficou em 26,1%. Os controles H.264 e AV1 de cinco segundos terminaram com zero descartes. Esse resultado mede a reprodução local por software. A falha relatada no YouTube continua sem causa determinada.
 
 Na hrev60317, o Firefox 161 reproduziu seis clipes por software. Houve quatro descartes no primeiro clipe e nenhum nos outros cinco. A verificação registrou 300 entregas em memória compartilhada. Sem a GPU, os nove testes de apresentação Vulkan retornaram indisponibilidade e o protocolo entre processos passou em 128 mensagens simuladas. O teste isolado do `app_server` conferiu 64 quadros e a recuperação após cancelamento. Nenhuma dessas verificações comprova aceleração na Renoir.
 

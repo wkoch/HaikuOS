@@ -43,6 +43,19 @@ class GuestMeter(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check_video(results)
 
+    def test_minute_vp9(self):
+        results = {name: dict(status='played', total=300, dropped=0, ms=5000)
+                   for name in ('h264', 'av1')}
+        sample = dict(status='played', total=3600, dropped=4, ms=60123,
+                      after42=42051, media_ms=60000)
+        check_video(dict(results, vp9=sample), minute=True)
+        for change in (dict(total=300), dict(after42=41999), dict(dropped=3600),
+                       dict(ms=5020), dict(media_ms=42000)):
+            with self.assertRaises(RuntimeError):
+                check_video(dict(results, vp9=dict(sample, **change)), minute=True)
+        with self.assertRaises(RuntimeError):
+            check_video(dict(results, vp9=sample))
+
     def test_invalid_intervals(self):
         for end in ((1, 50, 2), (3, 52, 1), (10, 21, 2)):
             with self.assertRaises(RuntimeError):

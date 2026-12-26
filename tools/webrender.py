@@ -89,3 +89,25 @@ def compare(playback, executable, libraries, clip, dimensions=None, metrics=None
         results.append(result['checksum'])
     if len(set(results)) != 1:
         raise ValueError('A amostra final divergiu entre a cópia e a exportação direta')
+
+
+def minute(playback, executable, libraries, clip):
+    """Remux twelve copies into one continuous stream, with no seek or source change."""
+    if __package__:
+        from .video_samples import minute_vp9
+    else:
+        from video_samples import minute_vp9
+    video = minute_vp9(clip)
+    rows = []
+    for direct in (True, False):
+        with weston() as env:
+            result, trace = playback(executable, libraries, video, env, direct,
+                                     metrics=rows, minute=True)
+        textures = verify(trace, direct, 3600)
+        rows[-1].update(clip='vp9-minute', texture_pairs=textures)
+        print(f"VP9 60 s {rows[-1]['route']}, 3600 importações, {textures} pares de texturas, "
+              f"{result['dropped']} descartes, maior intervalo estável {result['steady_max_ms']} ms",
+              flush=True)
+    if rows[0]['checksum'] != rows[1]['checksum']:
+        raise ValueError('A amostra final divergiu entre as duas rotas de um minuto')
+    return rows
