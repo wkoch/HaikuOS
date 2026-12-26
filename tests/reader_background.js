@@ -78,6 +78,14 @@ async function navigate(change = {}, data = Buffer.from('café','latin1')) {
         {responseHeaders:[{name:'Content-Type',value:'text/html'},
             {name:'Content-Disposition',value:'attachment'}]}])
         assert.equal(await navigate(event),'original');
+    for (const host of ['google.com','www.google.com.br','news.ycombinator.com',
+        'www.youtube.com','duckduckgo.com','www.bing.com'])
+        assert.equal(await navigate({url:'https://'+host+'/x'}),'original');
+    for (const host of ['notgoogle.com','google.example.org','ycombinator.com'])
+        assert.notEqual(await navigate({url:'https://'+host+'/x'}),'original');
+    prefs['site:news.ycombinator.com'] = 'news';
+    assert.match(await navigate({url:'https://news.ycombinator.com/'}),/^news /);
+    delete prefs['site:news.ycombinator.com'];
     assert.equal(await navigate(),'auto café');
     const page = {tab,url:tab.url,frameId:0};
     await message({action:'toggle'}, {...page, frameId:2});

@@ -46,6 +46,20 @@ def check(kit, sanitize=False):
                         ROOT / 'tests/hid_sim.cpp', *sources, '-o', tmp / 'hid'], check=True)
         subprocess.run([tmp / 'hid'], timeout=10, check=True)
 
+        # Contacts to gestures, through Haiku's parser and its mouse add-on.
+        header = (kit / 'sim/input.h').read_text()
+        types = header[header.index('#define B_EDGE_MOTION_DISABLED'):header.index('#endif\t// _KB_MOUSE')]
+        mouse = header[:header.index('} mouse_movement;') + len('} mouse_movement;')]
+        (tmp / 'pad').mkdir()
+        (tmp / 'pad/keyboard_mouse_driver.h').write_text(
+            '#pragma once\n#include <SupportDefs.h>\n' + mouse[mouse.rindex('typedef struct {'):]
+            + '\n' + types)
+        subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID', '-include', 'SupportDefs.h',
+                        '-I', tmp / 'pad', '-I', ROOT / 'tests/touchpad', '-I', ROOT / 'tests/hid',
+                        '-I', kit / 'sim', '-I', hid, '-I', kit, ROOT / 'tests/touchpad_sim.cpp',
+                        kit / 'sim/movement_maker.cpp', *sources, '-o', tmp / 'touchpad'], check=True)
+        subprocess.run([tmp / 'touchpad'], timeout=10, check=True)
+
         # Round-trip HIDWriter -> HIDParser and the remaining hid_shared files.
         writerSources = [hid / f'HID{name}.cpp' for name in ('Writer', 'Parser', 'Collection',
                                                               'Report', 'ReportItem')]

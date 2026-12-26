@@ -9,6 +9,7 @@
 #include <new>
 #include <string>
 #include <TextControl.h>
+#include <scheduler.h>
 #include <StringView.h>
 #include <View.h>
 #include <Window.h>
@@ -17,8 +18,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
-enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kTone, kListen, kAudioDone };
+enum { kReset = 1001, kDim, kBright, kReport, kABNT, kRecord, kMic, kTone, kListen, kAudioDone, kCool };
+
+// Present when the user chose full speed. probook-sessao reads it at login.
+static const char* kFullSpeed = "/boot/home/config/settings/probook_desempenho";
 
 struct AudioJob {
     BMessenger target;
@@ -216,6 +221,7 @@ public:
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("Reiniciar teste", new BMessage(kReset)))
                 .AddGlue()
+                .Add(cool)
                 .Add(new BButton("Brilho −", new BMessage(kDim)))
                 .Add(new BButton("Brilho +", new BMessage(kBright)))
             .End()
@@ -242,6 +248,22 @@ public:
             case kReset: targets->Reset(); break;
             case kDim: Brightness(-0.1f); break;
             case kBright: Brightness(0.1f); break;
+            case kCool: {
+                const bool full = get_scheduler_mode() == SCHEDULER_MODE_POWER_SAVING;
+                if (set_scheduler_mode(full ? SCHEDULER_MODE_LOW_LATENCY
+                        : SCHEDULER_MODE_POWER_SAVING) != B_OK) {
+                    status->SetText("Não foi possível mudar o modo de energia.");
+                    break;
+                }
+                if (!full)
+                    unlink(kFullSpeed);
+                else if (FILE* file = fopen(kFullSpeed, "w"))
+                    fclose(file);
+                cool->SetLabel(CoolLabel());
+                status->SetText(full ? "Desempenho máximo. O notebook aquece mais."
+                    : "Modo frio: processador sem turbo.");
+                break;
+            }
             case kABNT:
                 if (system("/boot/system/bin/probook-abnt2") == 0) {
                     status->SetText("ABNT2 aplicado. Teste os acentos no campo acima.");
@@ -349,6 +371,13 @@ private:
         status->SetText(text);
     }
 
+    static const char* CoolLabel()
+    {
+        return get_scheduler_mode() == SCHEDULER_MODE_POWER_SAVING
+            ? "Modo frio: ligado" : "Modo frio: desligado";
+    }
+
+    BButton* cool = new BButton(CoolLabel(), new BMessage(kCool));
     BButton* save = new BButton("Salvar relatório na Área de Trabalho", new BMessage(kReport));
     BButton* record = new BButton("Abrir gravador", new BMessage(kRecord));
     BButton* tone = new BButton("Testar saída", new BMessage(kTone));

@@ -219,3 +219,23 @@ Após retirar o último byte da fila de recepção, o [driver](../native/ProBook
 ## Leituras lentas do ELAN em 0.27.0
 
 Quando a consulta ao barramento I²C consome todo o intervalo programado, o [leitor de relatórios](../patches/0013-elan-overdue.patch) pode tentar novamente assim que a leitura termina. No simulador, consultas de 9 e 12 ms terminam sem os 3 ms adicionais. Se outro leitor ocupa a trava e ainda não existe prazo de consulta, a espera limitada e a notificação continuam ativas. A simulação não explica, por si só, as pausas de cerca de um segundo relatadas no HP.
+
+## Toque e gestos em 0.28.0
+
+O teste da versão 0.27.0 no ProBook teve cliques corretos no touchpad, sem rolagem nem toque de dois dedos, e uma tela tátil que selecionava uma área desde a posição anterior do ponteiro. O add-on de tablet do Haiku envia o botão antes do movimento. O [leitor de contatos](../native/ProBookContacts.h) agora entrega primeiro um movimento sem botão e depois o clique.
+
+O touchpad estava no modo de mouse do firmware. O [patch 0014](../patches/0014-elan-touchpad.patch) pede o modo Precision Touchpad e publica `/dev/input/touchpad/i2c/0`. O add-on do próprio Haiku passa a tratar movimento, toque e rolagem. O [conversor](../native/ProBookTouchpad.h) acrescenta o toque de dois dedos e conserva o clique direito no canto inferior direito. As preferências **Input** do Haiku ajustam velocidade e rolagem.
+
+O [teste](../tests/touchpad_sim.cpp) usa um descritor sintético e o código de gestos do Haiku r1beta6. O descritor real do ELAN 04f3:312c não foi coletado. **Falta testar no notebook.** Se o ponteiro parar, use um mouse USB e crie `/boot/home/config/settings/kernel/drivers/probook_i2c` com a linha `gestures false`, depois reinicie. Em *Try Haiku* sem gravação persistente, volte à imagem 0.27.0.
+
+## Ajustes da versão 0.29.0
+
+O relato da 0.28.0 no notebook confirmou a rolagem com dois dedos e o toque na tela. Também apontou ponteiro lento no touchpad, ABNT2 inativo depois do seletor inicial, erro no YouTube aos 42 segundos e aquecimento durante o vídeo.
+
+- **Ponteiro:** no primeiro início, a velocidade do touchpad passa de 65536 para 131072. Ajuste em **Input** se preferir.
+- **ABNT2:** com o sistema em português, o primeiro início carrega o ABNT2. Nos seguintes, ele é recarregado somente se já for o mapa salvo.
+- **Calor:** o processador fica sem turbo (modo de economia do Haiku) e o Firefox deixa de pedir vídeo AV1. O botão **Modo frio** no painel ProBook desliga a economia. O efeito na temperatura depende do módulo `amd_pstates`; o relatório registra se ele apareceu no syslog.
+- **YouTube:** o Firefox permite reprodução automática com som em `www.youtube.com`. É a mudança que o relato associou à melhora, sem causa confirmada.
+- **Menu da pena:** **Windows + M**, ou a tecla Menu em teclados que a tenham.
+
+Ao abrir um menu com o mouse e continuar pelo teclado, o Enter pode acionar o item sob o ponteiro em vez do selecionado. É o comportamento do menu do Haiku; use a seta para a direita ou o lançador.

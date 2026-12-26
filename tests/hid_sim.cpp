@@ -48,11 +48,22 @@ struct Screen {
     }
 
     tablet_movement event = {};
+    unsigned hovers = 0;
     bool Move()
     {
-        const bool prior = touch.pressed;
+        bool prior = touch.pressed;
         if (!touch.Movement(event, 12345))
             return false;
+        // A press somewhere new arrives as a button-less move, then the press.
+        if (!prior && touch.pressed && !event.buttons) {
+            assert(event.has_contact && !event.clicks && !event.pressure);
+            assert(touch.pending && event.xpos == touch.x && event.ypos == touch.y);
+            const float px = event.xpos, py = event.ypos;
+            prior = false;
+            ++hovers;
+            assert(touch.Movement(event, 12345));
+            assert(event.buttons == 1 && event.xpos == px && event.ypos == py);
+        }
         assert(event.has_contact && event.timestamp == 12345 && !event.switches);
         assert(event.buttons == touch.pressed && event.pressure == touch.pressed);
         assert(event.clicks == (!prior && touch.pressed));
@@ -219,6 +230,14 @@ int main()
             assert(s.Feed(0,up) && !s.event.buttons);
         }
     }
+    Screen tap(1, true);
+    assert(tap.Feed(1,a) && tap.hovers == 1);
+    assert(tap.Feed(0,up));
+    // Tapping the same spot again needs no extra move.
+    assert(tap.Feed(1,a) && tap.hovers == 1 && tap.event.clicks == 1);
+    assert(tap.Feed(0,up));
+    assert(tap.Feed(1,b) && tap.hovers == 2);
+
     Sweep(1);
     Sweep(2);
     puts("1024 sequences of nine touches and releases OK");

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-version=0.27.0-1
+version=0.29.0-1
 package_dir() {
     local name=$1 summary=$2
     local target="$out/$name-$version-x86_64.hpkg"
@@ -69,6 +69,17 @@ g++ -std=c++17 -Wall -Wextra -O2 GpuProbe.cpp -lGL -lbe -lgame -o "$app/bin/prob
 cp probook-report probook-abnt2 "$app/bin/"
 chmod 755 "$app/bin/probook-report" "$app/bin/probook-abnt2"
 ln -s ../../../../apps/ProBook "$app/data/deskbar/menu/Applications/ProBook"
+g++ -std=c++17 -Wall -Wextra -O2 -Wno-multichar Sessao.cpp -lbe -o "$app/bin/probook-sessao"
+# Keyboard, touchpad, power mode and shortcuts, once the desktop starts.
+mkdir -p "$app/data/user_launch"
+cat >"$app/data/user_launch/probook" <<'LAUNCH'
+target desktop {
+	job x-vnd.ProBook-sessao {
+		launch /system/bin/probook-sessao
+		requires x-vnd.Be-TSKB
+	}
+}
+LAUNCH
 package_dir probook_tools "Painel e diagnóstico do ProBook x360"
 if [[ ${1:-} == --i2c ]]; then
     bash driver.sh
@@ -89,6 +100,12 @@ if [[ ${1:-} == --i2c ]]; then
     # Allow bundled extensions only in the application scope (4).
     # Preserve automatic disabling in profile, user and system scopes.
     echo 'pref("extensions.autoDisableScopes", 11);' > "$fox/browser/defaults/preferences/probook.js"
+    # AV1 costs the most CPU, and so heat, to decode without the GPU.
+    echo 'pref("media.av1.enabled", false);' >> "$fox/browser/defaults/preferences/probook.js"
+    mkdir -p "$fox/distribution"
+    cat >"$fox/distribution/policies.json" <<'POLICIES'
+{"policies": {"Permissions": {"Autoplay": {"Allow": ["https://www.youtube.com"]}}}}
+POLICIES
     package_dir probook_reader "Leitura automática do Firefox para o ProBook"
     package_dir probook_gpu "Sonda PCI de vídeo do ProBook"
     package_input

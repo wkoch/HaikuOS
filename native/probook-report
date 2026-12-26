@@ -57,7 +57,7 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
     if [[ ${PROBOOK_PANEL:-} =~ $panel ]]; then
         echo "panel $PROBOOK_PANEL"
     fi
-    path=' /dev/input/(mouse|tablet)/i2c/[0-9]{1,5} 04f3:(312c|2ad8) '
+    path=' /dev/input/(mouse|tablet|touchpad)/i2c/[0-9]{1,5} 04f3:(312c|2ad8) '
     counters="^ELAN${path}reads=[0-9]+ errors=[0-9]+ empty=[0-9]+ invalid=[0-9]+ packets=[0-9]+ dropped=[0-9]+ delivered=[0-9]+$"
     events="^ELAN-events${path}primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ slow20ms=[0-9]+ max_us=[0-9]+$"
     touch="^ELAN-touch${path}slots=[0-9]+ other_slot=[0-9]+$"
@@ -79,6 +79,12 @@ file=$(mktemp "$HOME/Desktop/ProBook-XXXXXX")
         echo "keymap Portuguese"
     else
         echo "keymap other_or_default"
+    fi
+    echo "energia $(/boot/system/bin/probook-sessao --modo)"
+    if grep -q 'using AMD P-States' /var/log/syslog 2>/dev/null; then
+        echo "amd_pstates ativo"
+    else
+        echo "amd_pstates nao_observado"
     fi
     echo "Pacotes"
     for p in /system/packages/{haiku-,probook_,intel_wifi_firmwares-,firefox-}*.hpkg; do

@@ -11,12 +11,17 @@ def parse(report):
         raise ValueError('São necessários dois relatórios da imagem I²C.')
     devices, paths, events, touch = {}, {}, {}, {}
     for line in report.splitlines():
-        row = re.fullmatch(r'(ELAN|ELAN-events|ELAN-touch) (/dev/input/(?:mouse|tablet)/i2c/\d+) '
+        row = re.fullmatch(r'(ELAN|ELAN-events|ELAN-touch) (/dev/input/(?:mouse|tablet|touchpad)/i2c/\d+) '
                            r'(04f3:(?:312c|2ad8)) ((?:[a-z0-9_]+=[0-9]+ ?)+)', line)
         if not row:
             continue
         kind, path, product, data = row.groups()
-        counts = {k: int(v) for k, v in (pair.split('=') for pair in data.split())}
+        counts = {}
+        for pair in data.split():
+            key, value = pair.split('=', 1)
+            if key in counts:
+                raise ValueError('Contadores ELAN duplicados.')
+            counts[key] = int(value)
         identity = (product, path)
         if kind == 'ELAN':
             expected = {'reads', 'errors', 'empty', 'invalid', 'packets', 'dropped', 'delivered'}
@@ -32,7 +37,8 @@ def parse(report):
                 raise ValueError('Contadores de toque inválidos.')
             touch[identity] = counts
         else:
-            if set(counts) != {'primary', 'secondary', 'up', 'slow20ms', 'max_us'}:
+            if (set(counts) != {'primary', 'secondary', 'up', 'slow20ms', 'max_us'}
+                    or identity in events):
                 raise ValueError('Contadores de clique incompletos.')
             events[identity] = counts
     if not paths or (events and set(events) != set(paths)):

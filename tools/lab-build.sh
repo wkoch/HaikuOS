@@ -90,7 +90,7 @@ cp probook-video "$firmware/bin/"
 chmod +x "$firmware/bin/"probook-{sdma,video}
 cat > "$firmware/.PackageInfo" <<'INFO'
 name probook_radeon
-version 0.27.0-1
+version 0.29.0-1
 architecture x86_64
 summary "Testes de vídeo H.264, SDMA e firmwares AMD para o ProBook"
 description "Firmware AMD de 20261019 e FFmpeg 9.1 modificado para Vulkan Video no Firefox."
@@ -110,7 +110,7 @@ licenses {
  "dav1d-license"
 }
 provides {
- probook_radeon = 0.27.0
+ probook_radeon = 0.29.0
 }
 requires {
  haiku
@@ -119,7 +119,7 @@ requires {
  vulkan_loader
 }
 INFO
-(cd "$firmware" && package create -q "$packages/probook_radeon-0.27.0-1-x86_64.hpkg")
+(cd "$firmware" && package create -q "$packages/probook_radeon-0.29.0-1-x86_64.hpkg")
 # Repack only the Vulkan driver. Use staging space on the disposable target.
 mesa=$(mktemp -d "$target/.mesa-XXXXXX")
 (cd "$mesa" && package extract /probook/mesa_radeon-26.2.6-1-x86_64.hpkg)

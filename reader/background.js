@@ -8,10 +8,14 @@ const maxBytes = 3 * 1024 * 1024;
 const key = url => 'site:' + new URL(url).hostname;
 const canonical = url => url.split('#')[0];
 const modes = ['auto','original','blog','news','resume','shop','text'];
+// Search pages challenge a rewritten visit, and these lists and apps lose their
+// layout in reading mode. A theme saved by the user still wins.
+const originals = /(^|\.)(google\.[a-z]{2,3}(\.[a-z]{2})?|bing\.com|duckduckgo\.com|youtube\.com|youtu\.be|news\.ycombinator\.com)$/;
 async function setting(url) {
     const name = key(url);
     const value = (await browser.storage.local.get(name))[name];
-    return modes.includes(value) ? value : 'auto';
+    if (modes.includes(value)) return value;
+    return originals.test(new URL(url).hostname) ? 'original' : 'auto';
 }
 
 // Keep only the first KiB for charset detection. Feed subsequent chunks

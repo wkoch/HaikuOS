@@ -66,5 +66,6 @@ int main()
     printf("bluetooth_server %s\n", BluetoothRunning() ? "running" : "not_observed");
     Inspect("/dev/input/mouse/i2c");
     Inspect("/dev/input/tablet/i2c");
+    Inspect("/dev/input/touchpad/i2c");
     return 0;
 }

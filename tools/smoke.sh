@@ -30,6 +30,18 @@ if [[ -f /system/add-ons/kernel/drivers/input/i2c_hid ]]; then
     if grep -q '^probook_browser-' report.txt; then exit 1; fi
     grep -q '^probook_reader-' report.txt
     test -f /system/apps/Firefox/browser/extensions/leitura@probook.local.xpi
+    test -x /system/apps/QuickLaunch
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        test -s /boot/home/config/settings/shortcuts_settings && break
+        sleep 1
+    done
+    test -s /boot/home/config/settings/shortcuts_settings
+    echo 'launcher shortcut OK'
+    test -e /boot/home/config/settings/probook_sessao
+    grep -q youtube /system/apps/Firefox/distribution/policies.json
+    grep -qx 'energia frio' report.txt
+    grep -q '^amd_pstates ' report.txt
+    echo 'session setup OK'
     grep -q '^firefox-' report.txt
     test ! -e /system/bin/firefox-eco
     echo 'gpu aperture OK'
@@ -75,6 +87,11 @@ else
     test ! -e /system/add-ons/input_server/devices/probook_keyboard
 fi
 probook-abnt2
+if cmp -s /boot/home/config/settings/Key_map '/boot/system/data/Keymaps/Brazilian (ABNT2)'; then
+    echo 'abnt2 file matches'
+else
+    echo 'abnt2 file differs'
+fi
 IFS= read -r -t 30 physical
 echo "abnt2 $physical"
 [[ $physical == 'açãoé-=' ]]

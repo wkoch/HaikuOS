@@ -45,6 +45,14 @@ class Interval(unittest.TestCase):
             with self.assertRaises(ValueError):
                 differences(self.sample(4), end)
 
+    def test_rejects_duplicate_counter_fields_and_event_records(self):
+        report = self.sample(4)
+        events = next(line for line in report.splitlines() if line.startswith('ELAN-events '))
+        for bad in (report.replace('reads=4', 'reads=4 reads=99', 1),
+                    report + events + '\n'):
+            with self.assertRaises(ValueError):
+                differences(bad, report)
+
     def test_one_report_after_resets(self):
         def snapshot(stage, count, hits):
             lines = [line for line in self.sample(count).splitlines() if line.startswith('ELAN')]

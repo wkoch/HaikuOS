@@ -1,5 +1,9 @@
 # Histórico de alterações (2026-12-18)
 
+## 0.29.0 (2026-12-24)
+
+Após o teste da 0.28.0 no ProBook: ponteiro do touchpad mais rápido, ABNT2 aplicado no início da sessão, modo sem turbo, AV1 desligado e autoplay do YouTube no Firefox, atalho Windows+M para o menu da Deskbar. `native/Atalho.cpp` virou `native/Sessao.cpp`. Quatro inicializações em QEMU aprovadas; sem teste no notebook.
+
 Base: commit `6959ba9` (ProBook 0.18.0).
 
 ## Resumo do que foi feito
@@ -66,3 +70,7 @@ Base: commit `6959ba9` (ProBook 0.18.0).
 - Novos: `tests/test_codec_env.py` (modos de transferência do Firefox, `verify_cpu_stage`, `desktop_state`, `tap`) e `tests/test_video_helpers.py` (`check_video.frames`, `composition_crc`, `vulkan_video.slices`, `webrender.verify`, `firefox_playback.verify_shared`).
 - Suíte Python: 103 testes, todos OK. Headers nativos `Efficiency.h` e `ProBookAdaptive.h` com 100% das linhas.
 - Não coberto aqui: orquestração de VM/QEMU, GPU real e o hardware do HP (touch, touchpad, microfone, Bluetooth e Renoir seguem sem confirmação física).
+
+# Versão 0.28.0 (2026-12-24)
+
+Após o primeiro teste no HP com a 0.27.0: clique na tela move o ponteiro antes de pressionar; touchpad em modo Precision Touchpad com rolagem e toque de dois dedos; leitura desligada por padrão em buscadores, YouTube e Hacker News. Pendentes: erro do YouTube após cerca de 1 min (causa desconhecida), microfone (`audio_test flat`) e Bluetooth. Depois, a imagem experimental ganhou o QuickLaunch com atalho em Windows+Espaço e Alt+Espaço.

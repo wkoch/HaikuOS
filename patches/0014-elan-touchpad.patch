@@ -1,0 +1,262 @@
+--- a/hid_shared/ProtocolHandler.h
++++ b/hid_shared/ProtocolHandler.h
+@@ -22,6 +22,7 @@
+ 	int32 fTouchSlots = 0, fOtherSlot = 0;
+ 	int32 fPrimary = 0, fSecondary = 0, fUp = 0;
+ 	void CountEdges(uint32 previous, uint32 buttons);
++	virtual bool WantsTouchpadMode() const { return false; }
+ 								ProtocolHandler(HIDDevice *device,
+ 									const char *basePath,
+ 									size_t ringBufferSize);
+--- a/hid_shared/TabletProtocolHandler.cpp
++++ b/hid_shared/TabletProtocolHandler.cpp
+@@ -23,12 +23,34 @@
+ #include <usb/USB_hid.h>
+
+ #include <keyboard_mouse_driver.h>
++#include <driver_settings.h>
++
++
++// "gestures false" in the probook_i2c settings file keeps the firmware's mouse
++// mode, should the precision touchpad path misbehave.
++static bool
++IsTouchpad(HIDCollection &collection)
++{
++	if (collection.UsagePage() != B_HID_USAGE_PAGE_DIGITIZER
++		|| collection.UsageID() != B_HID_UID_DIG_TOUCH_PAD) {
++		return false;
++	}
++	void *settings = load_driver_settings("probook_i2c");
++	if (settings == NULL)
++		return true;
++	bool enabled = get_driver_boolean_parameter(settings, "gestures", true,
++		true);
++	unload_driver_settings(settings);
++	return enabled;
++}
+
+ 
+ TabletProtocolHandler::TabletProtocolHandler(HIDReport &report,
+ 	HIDReportItem &xAxis, HIDReportItem &yAxis, HIDCollection &collection)
+ 	:
+-	ProtocolHandler(report.Device(), "input/tablet/" DEVICE_PATH_SUFFIX "/",
++	ProtocolHandler(report.Device(), IsTouchpad(collection)
++			? "input/touchpad/" DEVICE_PATH_SUFFIX "/"
++			: "input/tablet/" DEVICE_PATH_SUFFIX "/",
+ 		0),
+ 	fIsScreen(collection.UsagePage() == B_HID_USAGE_PAGE_DIGITIZER
+ 		&& collection.UsageID() == B_HID_UID_DIG_TOUCH_SCREEN),
+@@ -85,6 +107,11 @@
+ 	if (fIsScreen && fTip != NULL) {
+ 		fTouch.Init(collection, report, fTip, fXAxis, fYAxis);
+ 		fTouchSlots = fTouch.Size();
++	}
++
++	if (IsTouchpad(collection) && fPad.Init(collection, report)) {
++		fIsPad = true;
++		fTouchSlots = 1;
+ 	}
+
+ 	fInRange = report.FindItem(B_HID_USAGE_PAGE_DIGITIZER,
+@@ -223,6 +250,51 @@
+ 			}
+ 		}
+
++		case MS_IS_TOUCHPAD:
++		{
++			if (!fIsPad)
++				return B_ERROR;
++			touchpad_specs specs = ProBookELAN::Touchpad::Specs();
++			if (length < sizeof(specs))
++				return B_BUFFER_OVERFLOW;
++			if (!IS_USER_ADDRESS(buffer)
++				|| user_memcpy(buffer, &specs, sizeof(specs)) != B_OK) {
++				return B_BAD_ADDRESS;
++			}
++			return B_OK;
++		}
++
++		case MS_READ_TOUCHPAD:
++		{
++			if (!fIsPad)
++				return B_ERROR;
++			touchpad_read read = {};
++			if (length < sizeof(read))
++				return B_BUFFER_OVERFLOW;
++			if (!IS_USER_ADDRESS(buffer)
++				|| user_memcpy(&read, buffer, sizeof(read)) != B_OK) {
++				return B_BAD_ADDRESS;
++			}
++			const bigtime_t timeout = read.timeout;
++			const bigtime_t start = system_time();
++			bigtime_t remaining = timeout;
++			while (true) {
++				status_t result = _ReadTouchpad(read.u.touchpad, cookie, remaining);
++				if (result == B_OK)
++					break;
++				if (result != B_BUSY)
++					return result;
++				// The add-on repeats its last frame to time out a tap drag.
++				if (timeout >= 0 && timeout != B_INFINITE_TIMEOUT) {
++					remaining = timeout - (system_time() - start);
++					if (remaining <= 0)
++						return B_TIMED_OUT;
++				}
++			}
++			read.event = MS_READ_TOUCHPAD;
++			return user_memcpy(buffer, &read, sizeof(read));
++		}
++
+ 		case MS_NUM_EVENTS:
+ 		{
+ 			if (fReport.Device()->IsRemoved())
+@@ -247,10 +319,28 @@
+
+ 
+ status_t
+-TabletProtocolHandler::_ReadReport(void *buffer, uint32 *cookie)
+-{
+-	status_t result = fReport.WaitForReport(B_INFINITE_TIMEOUT,
+-		&fTouch.pending);
++TabletProtocolHandler::_ReadTouchpad(touchpad_movement &movement,
++	uint32 *cookie, bigtime_t timeout)
++{
++	status_t result = _Wait(&fPad.pending, cookie, timeout);
++	if (result != B_OK)
++		return result;
++
++	bool send = fPad.pending ? fPad.Next(movement)
++		: fPad.Read(movement, system_time());
++	if (send) {
++		CountEdges(fPadButtons, movement.buttons);
++		fPadButtons = movement.buttons;
++	}
++	fReport.DoneProcessing();
++	return send ? B_OK : B_BUSY;
++}
++
++
++status_t
++TabletProtocolHandler::_Wait(const bool *pending, uint32 *cookie, bigtime_t timeout)
++{
++	status_t result = fReport.WaitForReport(timeout, pending);
+ 	if (result != B_OK) {
+ 		if (fReport.Device()->IsRemoved()) {
+ 			TRACE("device has been removed\n");
+@@ -270,6 +360,17 @@
+ 		// signal that we simply want to try again
+ 		return B_BUSY;
+ 	}
++
++	return B_OK;
++}
++
++
++status_t
++TabletProtocolHandler::_ReadReport(void *buffer, uint32 *cookie)
++{
++	status_t result = _Wait(&fTouch.pending, cookie, B_INFINITE_TIMEOUT);
++	if (result != B_OK)
++		return result;
+
+ 	if (fIsScreen && fTip != NULL) {
+ 		bool prior = fTouch.pressed;
+--- a/hid_shared/TabletProtocolHandler.h
++++ b/hid_shared/TabletProtocolHandler.h
+@@ -9,9 +9,11 @@
+
+ 
+ #include <InterfaceDefs.h>
++#include <keyboard_mouse_driver.h>
+
+ #include "ProtocolHandler.h"
+ #include "ProBookContacts.h"
++#include "ProBookTouchpad.h"
+
+ 
+ class HIDCollection;
+@@ -36,12 +38,21 @@
+ 									HIDCollection &collection,
+ 									ProtocolHandler *&handlerList);
+
++	virtual	bool				WantsTouchpadMode() const { return fIsPad; }
++
+ 	virtual	status_t			Control(uint32 *cookie, uint32 op, void *buffer,
+ 									size_t length);
+
+ private:
+ 			ProBookELAN::Contacts fTouch;
+ 			bool fIsScreen;
++			ProBookELAN::Touchpad fPad;
++			bool fIsPad = false;
++			uint32 fPadButtons = 0;
++			status_t			_Wait(const bool *pending, uint32 *cookie,
++									bigtime_t timeout);
++			status_t			_ReadTouchpad(touchpad_movement &movement,
++									uint32 *cookie, bigtime_t timeout);
+ 			status_t			_ReadReport(void *buffer, uint32 *cookie);
+
+ 			HIDReport &			fReport;
+--- a/i2c_hid/Driver.cpp
++++ b/i2c_hid/Driver.cpp
+@@ -232,7 +232,7 @@
+ 		return user_memcpy(buffer, &stats, sizeof(stats));
+ 	}
+ 	status_t status = cookie->handler->Control(&cookie->cookie, op, buffer, length);
+-	if (op == MS_READ && status == B_OK)
++	if ((op == MS_READ || op == MS_READ_TOUCHPAD) && status == B_OK)
+ 		atomic_add(&cookie->handler->fDelivered, 1);
+ 	return status;
+ }
+--- a/i2c_hid/HIDDevice.cpp
++++ b/i2c_hid/HIDDevice.cpp
+@@ -139,6 +139,16 @@
+ 	ProtocolHandler::AddHandlers(*this, fProtocolHandlerList,
+ 		fProtocolHandlerCount);
+ 	fStatus = fProtocolHandlerCount != 0 ? B_OK : B_DEVICE_NOT_FOUND;
++
++	// The one exception: a bound precision touchpad reports its contacts only
++	// after being asked to. The reset above restores mouse mode on each boot.
++	for (ProtocolHandler* handler = fProtocolHandlerList; handler != NULL;
++			handler = handler->NextHandler()) {
++		if (handler->WantsTouchpadMode()) {
++			_EnableTouchpadMode();
++			break;
++		}
++	}
+ }
+ 
+ 
+@@ -197,6 +207,22 @@
+ }
+ 
+ 
++void
++HIDDevice::_EnableTouchpadMode()
++{
++	for (uint32 i = 0; i < fParser.CountReports(HID_REPORT_TYPE_FEATURE); i++) {
++		HIDReport* report = fParser.ReportAt(HID_REPORT_TYPE_FEATURE, i);
++		HIDReportItem* mode = report->FindItem(B_HID_USAGE_PAGE_DIGITIZER,
++			B_HID_UID_DIG_DEVICE_MODE);
++		if (mode == NULL || mode->SetData(3) != B_OK)
++			continue;
++		if (report->SendReport() != B_OK)
++			ERROR("precision touchpad mode refused, keeping mouse mode\n");
++		return;
++	}
++}
++
++
+ void
+ HIDDevice::Snapshot(ProBookStats& stats)
+ {
+--- a/i2c_hid/HIDDevice.h
++++ b/i2c_hid/HIDDevice.h
+@@ -50,6 +50,7 @@
+ 	int32 fLatency[8] = {};
+ 	int32 fSlowReads = 0, fMaxReadUs = 0;
+ 	HIDReport* PollInput();
++	void _EnableTouchpadMode();
+ #if 0
+ 	static	void				_TransferCallback(void *cookie,
+ 									status_t status, void *data,

@@ -106,7 +106,11 @@ def stage(lock, dest, *, lab=False):
              'headers/private/input/keyboard_mouse_driver.h': 'sim/input.h',
              'headers/private/i2c/i2c.h': 'sim/i2c.h',
              'headers/private/drivers/lendian_bitfield.h': 'sim/lendian_bitfield.h',
+             'headers/private/input/touchpad_settings.h': 'sim/touchpad_settings.h',
              'src/bin/hid_decode/UserlandHID.h': 'sim/UserlandHID.h'}
+    # Haiku's own gesture code, for the touchpad simulation on the host.
+    for name in ('movement_maker.cpp', 'movement_maker.h'):
+        paths['src/add-ons/input_server/devices/mouse/' + name] = 'sim/' + name
     for name in ('Vector.h', 'kernel_cpp.h'):
         paths['headers/private/kernel/util/' + name] = 'sim/util/' + name
     for name in ('USB_hid_page_digitizers.h', 'USB_hid_page_generic_desktop.h'):

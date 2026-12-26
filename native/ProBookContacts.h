@@ -33,6 +33,9 @@ class Contacts : public Touch {
         bool activeDown, activeUp, blockedUp, valid;
         Point point;
     } fFrame = {};
+    // Position of the last delivered movement, and a press held back by one.
+    float fSentX = -1, fSentY = -1;
+    bool fDeferred = false, fLater = false;
 
     static bool Extract(HIDReportItem* item)
     {
@@ -127,7 +130,12 @@ public:
     bool Movement(tablet_movement& info, bigtime_t now)
     {
         bool prior = pressed;
-        if (!(pending ? Next() : Read()))
+        const bool deferred = fDeferred;
+        if (deferred) {
+            fDeferred = false;
+            pending = fLater;
+            prior = false;
+        } else if (!(pending ? Next() : Read()))
             return false;
         info = {};
         info.xpos = x;
@@ -137,6 +145,19 @@ public:
         info.pressure = pressed ? 1.0f : 0.0f;
         info.clicks = pressed && !prior ? 1 : 0;
         info.timestamp = now;
+        // Haiku's tablet add-on posts the button before the motion, and
+        // app_server takes the press position from the pointer. Move first,
+        // or a tap selects from wherever the pointer was.
+        if (info.clicks && !deferred && (x != fSentX || y != fSentY)) {
+            info.buttons = 0;
+            info.pressure = 0.0f;
+            info.clicks = 0;
+            fDeferred = true;
+            fLater = pending;
+            pending = true;
+        }
+        fSentX = x;
+        fSentY = y;
         return true;
     }
 

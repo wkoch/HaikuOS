@@ -96,18 +96,18 @@ def input_status(report):
             yield line
         if re.fullmatch(r'audio_(input|test) [a-z_]+(?:=-?[0-9]+| channels=[0-9]+ rate=[0-9]+)?', line):
             yield line
-        if re.fullmatch(r'ELAN-events /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+        if re.fullmatch(r'ELAN-events /dev/input/(?:mouse|tablet|touchpad)/i2c/[0-9]{1,5} '
                         r'04f3:(?:2ad8|312c) primary=[0-9]+ secondary=[0-9]+ up=[0-9]+ '
                         r'slow20ms=[0-9]+ max_us=[0-9]+', line):
             yield line
-        if re.fullmatch(r'ELAN-bus /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+        if re.fullmatch(r'ELAN-bus /dev/input/(?:mouse|tablet|touchpad)/i2c/[0-9]{1,5} '
                         r'04f3:(?:2ad8|312c) p95_upper_us=[0-9]{1,10} p99_upper_us=[0-9]{1,10}', line):
             yield line
-        if re.fullmatch(r'ELAN-touch /dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5} '
+        if re.fullmatch(r'ELAN-touch /dev/input/(?:mouse|tablet|touchpad)/i2c/[0-9]{1,5} '
                         r'04f3:(?:2ad8|312c) slots=(?:[1-9]|1[0-6]) other_slot=[0-9]+', line):
             yield line
         match = re.fullmatch(
-            r'ELAN (/dev/input/(?:mouse|tablet)/i2c/[0-9]{1,5}) '
+            r'ELAN (/dev/input/(?:mouse|tablet|touchpad)/i2c/[0-9]{1,5}) '
             r'(?:unavailable|04f3:(2ad8|312c) reads=([0-9]+) errors=([0-9]+) '
             r'empty=([0-9]+) invalid=([0-9]+) packets=([0-9]+) dropped=([0-9]+) '
             r'delivered=([0-9]+))', line)

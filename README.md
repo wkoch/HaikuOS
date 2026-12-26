@@ -2,9 +2,13 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C, um teclado virtual PT-BR, o Firefox nativo e uma sonda PCI de vídeo.
 
-**Versão 0.27.0 em testes.** O ProBook já iniciou em Full HD a 60 Hz pelo framebuffer. O teclado ABNT2, o Wi-Fi e a saída de som funcionaram em testes anteriores. A tela tátil e o touchpad responderam com falhas. A voz no microfone e o pareamento Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
+**Versão 0.29.0 em testes.** No ProBook, a versão 0.28.0 confirmou a rolagem com dois dedos, o toque na tela e o Wi-Fi. A versão 0.29.0 [acelera o ponteiro do touchpad, aplica o ABNT2 no início da sessão e reduz o calor](docs/hardware.md#ajustes-da-versão-0290), ainda sem teste no notebook. O microfone e o Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
 
 A versão 0.27.0 [reutiliza as vistas Vulkan e elimina uma cópia de cor](docs/graficos.md#transferência-de-vídeo-em-0270) no Firefox do laboratório. O [driver ELAN](docs/hardware.md#leituras-lentas-do-elan-em-0270) deixa de esperar mais 3 ms quando uma leitura já consumiu o intervalo de consulta. O patch do WebRender protege a tela de quadros cancelados. A imagem ainda usa o libxul original. Veja os [resultados por ambiente](docs/validacao.md#resultados-de-0270).
+
+## Abrir programas pelo teclado
+
+Na imagem experimental, pressione **Windows + Espaço** ou **Alt + Espaço**, digite o nome do programa e pressione Enter. O lançador é o [QuickLaunch](https://codeberg.org/humdinger/quicklaunch), do HaikuPorts. O atalho é criado no início da sessão pelo [probook-sessao](native/Sessao.cpp) e pode ser alterado nas preferências **Shortcuts**. **Windows + M** abre o menu da Deskbar (o ícone da pena).
 
 ## Navegação na versão 0.27.0
 
