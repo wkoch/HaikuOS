@@ -59,6 +59,16 @@ def gpu_status(report):
 
 
 def efficiency_status(report):
+    lines = report.splitlines()
+    for prefix, labels in (
+        ('energia ', {'frio': 'Agendador  economia de energia',
+                      'desempenho': 'Agendador  baixa latência'}),
+        ('amd_pstates ', {'ativo': 'AMD P-States  observado no log',
+                          'nao_observado': 'AMD P-States  não observado no log'}),
+    ):
+        values = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+        if len(values) == 1 and values[0] in labels:
+            yield labels[values[0]]
     number = r'([0-9]{1,10}\.[0-9]{3}|na)'
     names = ('elapsed_s','cpu_pct','used_mib','amd_peak_c','battery_valid_s','battery_w','battery_j')
     pattern = 'efficiency ' + ' '.join(name+'='+number for name in names)

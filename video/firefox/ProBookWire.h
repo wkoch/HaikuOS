@@ -44,5 +44,6 @@ int av_probook_export(AVFrame *src, PBWire *wire, int fds[2], const PBWire *slot
 int av_probook_resume(AVFrame *dst, const PBWire *wire);
 int av_probook_import(AVFrame *dst, const PBWire *wire, int fds[2]);
 int av_probook_release(AVFrame *dst, uint64_t *timeline);
+int av_probook_cancel_export(AVFrame *src, uint64_t timeline);
 int av_probook_reclaim(AVFrame *src, uint64_t timeline);
 #endif

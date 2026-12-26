@@ -151,6 +151,8 @@ def run():
         url = 'http://127.0.0.1:%d/' % server.server_port
         profile = Path('/tmp/probook-webtest')
         profile.mkdir()
+        # Exercise AV1 in the disposable profile independently of the desktop preference.
+        (profile/'user.js').write_text('user_pref("media.av1.enabled",true);\n')
         # Simulate navigation from an already open browser. During cold
         # startup Firefox can open command-line URLs before loading add-ons.
         def launch(path):

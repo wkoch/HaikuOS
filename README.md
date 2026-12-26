@@ -2,15 +2,15 @@
 
 Projeto independente para o [HP 18Z98LA brasileiro](https://www.hp.com/br-pt/shop/probook-x360-435-g7-18z98la.html). Gera duas imagens USB x86_64 a partir da [versão oficial do Haiku](https://www.haiku-os.org/get-haiku/), com um painel nativo em C++. A variante experimental acrescenta um driver HID sobre I²C, um teclado virtual PT-BR, o Firefox nativo e uma sonda PCI de vídeo.
 
-**Versão 0.29.0 em testes.** No ProBook, a versão 0.28.0 confirmou a rolagem com dois dedos, o toque na tela e o Wi-Fi. A versão 0.29.0 [acelera o ponteiro do touchpad, aplica o ABNT2 no início da sessão e reduz o calor](docs/hardware.md#ajustes-da-versão-0290), ainda sem teste no notebook. O microfone e o Bluetooth continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
+**Versão 0.30.0 experimental.** No ProBook, a versão 0.28.0 confirmou rolagem com dois dedos, toque na tela e Wi-Fi. A 0.30.0 preserva os [ajustes da 0.29.0](docs/hardware.md#ajustes-da-versão-0290), corrige a interpretação de toques no ELAN e distingue o modo de energia solicitado das medições de consumo. As versões 0.29 e 0.30 ainda precisam de validação física. O microfone, o Bluetooth e a estabilidade em vídeos longos continuam pendentes. Mantenha o Linux e o backup até cumprir as [etapas para migrar para o SSD](docs/validacao.md#quando-migrar-para-o-ssd).
 
-A versão 0.27.0 [reutiliza as vistas Vulkan e elimina uma cópia de cor](docs/graficos.md#transferência-de-vídeo-em-0270) no Firefox do laboratório. O [driver ELAN](docs/hardware.md#leituras-lentas-do-elan-em-0270) deixa de esperar mais 3 ms quando uma leitura já consumiu o intervalo de consulta. O patch do WebRender protege a tela de quadros cancelados. A imagem ainda usa o libxul original. Veja os [resultados por ambiente](docs/validacao.md#resultados-de-0270).
+O Firefox do laboratório ganhou um [caminho opcional para compartilhar superfícies Vulkan](docs/graficos.md#superfícies-no-decodificador-do-firefox-em-0300). A rota adaptativa continua padrão. Na [medição no Linux](docs/validacao.md#resultados-de-0300), ela exigiu menos CPU. A composição de páginas no Haiku ainda usa o libxul original.
 
 ## Abrir programas pelo teclado
 
 Na imagem experimental, pressione **Windows + Espaço** ou **Alt + Espaço**, digite o nome do programa e pressione Enter. O lançador é o [QuickLaunch](https://codeberg.org/humdinger/quicklaunch), do HaikuPorts. O atalho é criado no início da sessão pelo [probook-sessao](native/Sessao.cpp) e pode ser alterado nas preferências **Shortcuts**. **Windows + M** abre o menu da Deskbar (o ícone da pena).
 
-## Navegação na versão 0.27.0
+## Navegação na imagem experimental
 
 Na imagem experimental, abra **Firefox** no menu de aplicativos. A extensão [Leitura ProBook](docs/leitura.md) apresenta o HTML de páginas comuns com um tema escolhido pelo conteúdo. Use **Abrir original** para interagir com o site completo. O seletor na barra de leitura troca o tema sem baixar o documento de novo. Clique em **Salvar tema** para usar a escolha nas próximas visitas ou **Sempre original aqui** para abrir o site completo por padrão. Em textos com pelo menos três subtítulos de segundo nível, use **Seções** para ir direto ao trecho desejado. O Firefox conserva a frequência de animação padrão.
 
@@ -26,7 +26,7 @@ O [Firefox do laboratório](docs/graficos.md#vp9-e-memória-compartilhada-na-ver
 
 No Linux do notebook, salve o inventário com `bash tools/inventory.sh > ~/probook-linux.txt` antes de reiniciar. Depois use o [comparador de relatórios](docs/validacao.md#comparação-com-o-linux).
 
-O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.27.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
+O inventário com entradas `I2C`, `HID` e `HDA` continua válido na versão 0.30.0. Veja os [identificadores coletados](docs/hardware.md#identificadores-do-equipamento-testado-no-linux).
 
 Se já tem as imagens em `out/media/`, comece por **probook.img**. Use *Try Haiku*, abra **ProBook** e salve o relatório. Leia o [roteiro de teste e instalação](docs/validacao.md) antes de alterar qualquer partição.
 

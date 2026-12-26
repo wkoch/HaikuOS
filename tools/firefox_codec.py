@@ -39,6 +39,7 @@ def prepare(work, cache, fetch):
     vk.shader(source/'libavutil','split')
     vk.shader(source/'libavutil','split','byte_edges')
     shutil.copyfile(SOURCE/'ProBookAdaptive.h',source/'libavcodec/ProBookAdaptive.h')
+    shutil.copyfile(SOURCE/'ProBookBridge.h',source/'libavcodec/ProBookBridge.h')
     shutil.copyfile(SOURCE/'ProBookVideo.h',source/'libavcodec/ProBookVideo.h')
 
 
@@ -168,8 +169,9 @@ def verify_cpu_stage(trace, count):
 
 def transfer_env(folder, mode):
     env = dict(os.environ, LD_LIBRARY_PATH=library_path(folder), PROBOOK_VIDEO_TRACE=str(int(mode != 'quiet')),
+               PROBOOK_VIDEO_BRIDGE=str(int(mode == 'bridge')),
                PROBOOK_VIDEO_SOFTWARE=str(int(mode == 'software')),
-               PROBOOK_VIDEO_FIXED=str(int(mode not in ('adaptive','planes_adaptive','quiet'))),
+               PROBOOK_VIDEO_FIXED=str(int(mode not in ('adaptive','planes_adaptive','bridge','quiet'))),
                PROBOOK_VIDEO_STAGE=str(int(mode in ('staged','cpu_staged','planes_staged'))),
                PROBOOK_VIDEO_CPU_SPLIT=str(int(mode in ('cpu_split','cpu_staged'))))
     for key in ('TEST_SHARED_IMAGE','TEST_PLANES','TEST_ALLOW_PADDING'):
@@ -183,11 +185,30 @@ def transfer_env(folder, mode):
     return env
 
 
+def verify_bridge_fallback(folder, reference):
+    # Link only this standalone decoder with a consumer refusing the first image.
+    subprocess.run(['cc','-Wall','-Werror','-Ilinux','-Iffmpeg',ROOT/'tests/firefox_video.c',
+                    ROOT/'tests/bridge_reject.c','-Llinux/libavcodec','-Llinux/libavutil',
+                    '-lavcodec','-lavutil','-Wl,--export-dynamic-symbol=av_probook_import',
+                    '-o','refuse'], cwd=folder, check=True)
+    with (folder/'packets').open('rb') as src:
+        run = subprocess.run([folder/'refuse','vp9'], stdin=src, cwd=folder,
+                             env=transfer_env(folder, 'bridge'), capture_output=True,
+                             text=True, timeout=90, check=True)
+    events = [row for row in run.stderr.splitlines()
+              if row.startswith(('probook_test ', 'probook_bridge '))]
+    if (events != ['probook_test refused', 'probook_bridge fallback']
+            or 'Validation Error' in run.stderr or run.stdout.splitlines() != reference):
+        raise ValueError('Falha na recuperação após recusa da superfície VP9')
+    efficiency.choices(run.stderr, 300)
+    print('VP9 recuperado após uma recusa de importação, 300/300 quadros e tempos conferem')
+
+
 def compare(folder, codec, path, surfaces=False):
     packets_for(folder, codec, path)
     reference = []
     for mode in ('software','vulkan','cpu_split','cpu_staged','staged','shared',
-                 'planes','planes_staged','adaptive','planes_adaptive','quiet'):
+                 'planes','planes_staged','adaptive','planes_adaptive','bridge','quiet'):
         backend = 'software' if mode == 'software' else 'vulkan'
         env = transfer_env(folder, mode)
         with (folder/'packets').open('rb') as src:
@@ -199,7 +220,9 @@ def compare(folder, codec, path, surfaces=False):
             if 'probook_' in run.stderr or rows != reference or 'Validation Error' in run.stderr:
                 raise ValueError('Saída adaptativa sem diagnóstico divergente em '+codec)
             continue
-        if mode in ('adaptive','planes_adaptive'):
+        if mode == 'bridge':
+            efficiency.bridge_counts(run.stderr, 300)
+        if mode in ('adaptive','planes_adaptive','bridge'):
             efficiency.choices(run.stderr, 300, separate=mode == 'planes_adaptive')
         if 'Validation Error' in run.stderr:
             raise ValueError('O validador Vulkan encontrou um erro em '+mode)
@@ -227,6 +250,8 @@ def compare(folder, codec, path, surfaces=False):
             raise ValueError('Pixels ou tempos divergentes em '+codec)
     if surfaces:
         present_surface(folder, codec, (folder/'packets').read_bytes(), reference)
+        if codec == 'vp9':
+            verify_bridge_fallback(folder, reference)
     print(f'{codec} 300/300 quadros e tempos conferem após a transferência para o Firefox',flush=True)
 
 
@@ -346,7 +371,7 @@ def adaptive_vp9(folder, surfaces=False):
     (folder/'sizes').write_text('\n'.join(sizes)+'\n')
     frames = []
     for mode in ('software','vulkan','cpu_staged','shared','staged','planes',
-                 'planes_staged','adaptive','planes_adaptive'):
+                 'planes_staged','adaptive','planes_adaptive','bridge'):
         software = mode == 'software'
         env = transfer_env(folder, mode)
         run = subprocess.run([folder/'test','vp9'],input=b''.join(packets),env=env,cwd=folder,
@@ -358,7 +383,10 @@ def adaptive_vp9(folder, surfaces=False):
             raise ValueError('Sequência VP9 incompleta na troca de resolução')
         if mode == 'cpu_staged':
             verify_cpu_stage(run.stderr.decode(), count)
-        if mode in ('adaptive','planes_adaptive'):
+        if mode == 'bridge':
+            if efficiency.bridge_counts(run.stderr.decode(), count)['surface_imports'] < len(dimensions):
+                raise ValueError('A troca de resolução não renovou as importações')
+        if mode in ('adaptive','planes_adaptive','bridge'):
             decision = efficiency.choices(run.stderr.decode(), count, separate=mode == 'planes_adaptive')
             if len(decision['choices']) < len(dimensions):
                 raise ValueError('Faltou recalibrar ao mudar de resolução')
@@ -407,6 +435,8 @@ if __name__ == '__main__':
                         help="Apresentar superfícies FFmpeg pela fila Vulkan em Linux")
     parser.add_argument("--webrender", action="store_true",
                         help="Comparar exportação direta e cópia DRM no Firefox Linux com Weston")
+    parser.add_argument("--bridge", action="store_true",
+                        help="Testar no Firefox um consumidor Vulkan em outro dispositivo lógico")
     parser.add_argument("--metrics", type=Path, help="Salvar métricas por clipe em JSON")
     args = parser.parse_args()
     if args.measure_ipc:
@@ -414,6 +444,9 @@ if __name__ == '__main__':
     if args.metrics and not args.firefox:
         parser.error("--metrics requer --firefox")
     metrics = [] if args.metrics else None
+    bridges = []
+    if args.bridge and not (args.metrics and args.ffvpx):
+        parser.error("--bridge requer --metrics, --ffvpx e --firefox")
     if args.webrender and not args.firefox:
         parser.error("--webrender requer --firefox")
     if args.ffvpx and not args.firefox:
@@ -457,6 +490,11 @@ if __name__ == '__main__':
             if args.firefox and (file.stem in ('h264', 'hevc') or (args.ffvpx and file.stem == 'vp9')):
                 if metrics is not None:
                     firefox_playback.benchmark(args.firefox, folder/'codec', file, metrics)
+                    if args.bridge:
+                        result, _ = firefox_playback.run(args.firefox, folder/'codec', file,
+                                                         metrics=bridges, bridge=True)
+                        if result['checksum'] != metrics[-1]['checksum']:
+                            raise ValueError('A entrega Vulkan alterou os pixels da página')
                 else:
                     firefox_playback.run(args.firefox, folder/'codec', file)
             if args.webrender and file.stem != 'av1':
@@ -468,5 +506,5 @@ if __name__ == '__main__':
                               adaptive_webm(folder, dimensions), dimensions, metrics)
 
         if args.metrics:
-            args.metrics.write_text(json.dumps(dict(schema=1, playback=metrics), indent=2)+'\n')
+            args.metrics.write_text(json.dumps(dict(schema=1, playback=metrics, bridge=bridges), indent=2)+'\n')
             print('Métricas em', args.metrics)

@@ -204,7 +204,7 @@
  static int vulkan_transfer_frame(AVHWFramesContext *hwfc,
                                   AVFrame *swf, AVFrame *hwf,
 -                                 int upload)
-+                                 int upload, AVFrame *split)
++                                 int upload, AVFrame *split, unsigned *retry)
  {
      int err;
      VulkanFramesPriv *fp = hwfc->hwctx;
@@ -225,7 +225,7 @@
 
      for (int i = 0; i < av_pix_fmt_count_planes(swf->format); i++) {
          uint32_t p_w, p_h;
-@@ -5190,9 +5240,18 @@
+@@ -5190,9 +5240,20 @@
 
      err = ff_vk_exec_submit(&p->vkctx, exec);
      if (err >= 0 && !upload) {
@@ -236,6 +236,8 @@
 +        if (err < 0)
 +            goto end;
 +        if (!host_mapped) {
++            if (split && swf->data[1] && retry)
++                *retry = 59;
 +            /* Invalidate once and copy only Y when unpacking UV in place. */
 +            err = copy_buffer_data(hwfc, bufs[0], swf, region, split ? 1 : planes, 0);
 +            if (err >= 0 && split)
@@ -252,7 +254,7 @@
              return AVERROR(ENOSYS);
          else
 -            return vulkan_transfer_frame(hwfc, (AVFrame *)src, dst, 1);
-+            return vulkan_transfer_frame(hwfc, (AVFrame *)src, dst, 1, NULL);
++            return vulkan_transfer_frame(hwfc, (AVFrame *)src, dst, 1, NULL, NULL);
      }
  }
 
@@ -277,7 +279,7 @@
              return AVERROR(ENOSYS);
          else
 -            return vulkan_transfer_frame(hwfc, dst, (AVFrame *)src, 0);
-+            return vulkan_transfer_frame(hwfc, dst, (AVFrame *)src, 0, NULL);
++            return vulkan_transfer_frame(hwfc, dst, (AVFrame *)src, 0, NULL, NULL);
      }
  }
 
@@ -288,7 +290,7 @@
  const char **av_vk_get_optional_device_extensions(int *count);
 
 +/* Private synchronous transfer used by the matching ProBook libavcodec. */
-+int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage);
++int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage, unsigned *retry);
 +
  #endif /* AVUTIL_HWCONTEXT_VULKAN_H */
 --- a/libavcodec/vulkan_vp9.c

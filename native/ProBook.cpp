@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cerrno>
 #include <cstdlib>
 #include <unistd.h>
 
@@ -255,13 +256,17 @@ public:
                     status->SetText("Não foi possível mudar o modo de energia.");
                     break;
                 }
-                if (!full)
-                    unlink(kFullSpeed);
-                else if (FILE* file = fopen(kFullSpeed, "w"))
-                    fclose(file);
+                bool saved;
+                if (!full) {
+                    saved = unlink(kFullSpeed) == 0 || errno == ENOENT;
+                } else {
+                    FILE* file = fopen(kFullSpeed, "w");
+                    saved = file && fclose(file) == 0;
+                }
                 cool->SetLabel(CoolLabel());
-                status->SetText(full ? "Desempenho máximo. O notebook aquece mais."
-                    : "Modo frio: processador sem turbo.");
+                status->SetText(!saved ? "Modo alterado só para esta sessão."
+                    : full ? "Modo de baixa latência ativado."
+                    : "Economia de energia ativada.");
                 break;
             }
             case kABNT:

@@ -342,10 +342,15 @@ void Play(const char* name, bool shared, bool verify, int channel = -1)
         avcodec_free_context(&c);
     });
     REQUIRE(c && frame && packet && sizes && input);
-    CreateAvDevice(&c->hw_device_ctx);
-    c->get_format = hardware;
+    // For IPC let Firefox's private decoder choose and own its device.
+    // Only the local presentation cases need a swapchain on this device.
+    if (channel < 0) {
+        CreateAvDevice(&c->hw_device_ctx);
+        c->get_format = hardware;
+    }
     c->thread_count = 1;
     REQUIRE(avcodec_open2(c, codec, nullptr) >= 0);
+    REQUIRE(c->hw_device_ctx);
     auto* hw = reinterpret_cast<AVHWDeviceContext*>(c->hw_device_ctx->data);
     SharedFrames external;
     if (shared) {
@@ -358,8 +363,12 @@ void Play(const char* name, bool shared, bool verify, int channel = -1)
     Slots slots;
     auto receive = [&] {
         int ret;
-        while ((ret = avcodec_receive_frame(c, frame)) >= 0) {
+        // The flags entry point exposes the original Vulkan AVFrame before
+        // the private compatibility wrapper materializes Gecko's YUV planes.
+        while ((ret = channel >= 0 ? avcodec_receive_frame_flags(c, frame, 0)
+                                   : avcodec_receive_frame(c, frame)) >= 0) {
             if (channel >= 0) {
+                REQUIRE(frame->format == AV_PIX_FMT_VULKAN && frame->hw_frames_ctx);
                 Submit(channel, *frame, index++, slots);
                 av_frame_unref(frame);
                 continue;

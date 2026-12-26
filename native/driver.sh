@@ -23,7 +23,12 @@ if [[ ${1:-} == --edu ]]; then
     compile_module probook_edu -DPROBOOK_TEST_VM Edu.cpp
     exit
 fi
-compile_module i2c_hid i2c_hid/*.cpp hid_shared/*.cpp
+# Check the staged add-on from this exact Haiku revision for native taps.
+tap_flags=()
+if grep -q 'fTapFingers' sim/movement_maker.h; then
+    tap_flags+=(-DPROBOOK_NATIVE_TAPS)
+fi
+compile_module i2c_hid "${tap_flags[@]}" i2c_hid/*.cpp hid_shared/*.cpp
 compile_module pch_i2c -iquote acpica -iquote acpica/platform pch/*.cpp
 if [[ ${1:-} != --lab-input ]]; then
     compile_module probook_gpu Renoir.cpp

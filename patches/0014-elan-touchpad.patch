@@ -35,7 +35,7 @@
 +	return enabled;
 +}
 
- 
+
  TabletProtocolHandler::TabletProtocolHandler(HIDReport &report,
  	HIDReportItem &xAxis, HIDReportItem &yAxis, HIDCollection &collection)
  	:
@@ -112,7 +112,7 @@
  			if (fReport.Device()->IsRemoved())
 @@ -247,10 +319,28 @@
 
- 
+
  status_t
 -TabletProtocolHandler::_ReadReport(void *buffer, uint32 *cookie)
 -{
@@ -165,7 +165,7 @@
 +++ b/hid_shared/TabletProtocolHandler.h
 @@ -9,9 +9,11 @@
 
- 
+
  #include <InterfaceDefs.h>
 +#include <keyboard_mouse_driver.h>
 
@@ -173,7 +173,7 @@
  #include "ProBookContacts.h"
 +#include "ProBookTouchpad.h"
 
- 
+
  class HIDCollection;
 @@ -36,12 +38,21 @@
  									HIDCollection &collection,
@@ -225,11 +225,11 @@
 +		}
 +	}
  }
- 
+
  
 @@ -197,6 +207,22 @@
  }
- 
+
  
 +void
 +HIDDevice::_EnableTouchpadMode()

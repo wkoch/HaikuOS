@@ -228,9 +228,9 @@ main(int argc, char** argv)
 	if (argc > 1)
 		return 2;
 
-	// Less heat: no CPU boost. The panel creates this file to turn it off.
-	if (access(SettingsFile("probook_desempenho").c_str(), F_OK) != 0)
-		set_scheduler_mode(SCHEDULER_MODE_POWER_SAVING);
+	// Restore both choices explicitly. The current CPU driver determines boost policy.
+	const bool full = access(SettingsFile("probook_desempenho").c_str(), F_OK) == 0;
+	set_scheduler_mode(full ? SCHEDULER_MODE_LOW_LATENCY : SCHEDULER_MODE_POWER_SAVING);
 
 	const std::string marker = SettingsFile("probook_sessao");
 	const bool first = access(marker.c_str(), F_OK) != 0;

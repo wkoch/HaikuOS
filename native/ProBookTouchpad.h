@@ -69,7 +69,13 @@ class Touchpad {
         out.fingers = fingers;
         // After a click, a feather touch: the add-on starts no tap below this,
         // and would otherwise add one when the finger leaves the clickpad.
+#ifdef PROBOOK_NATIVE_TAPS
+        // This add-on cannot cancel a tap after a contact loses confidence.
+        // Let motion through now and arm its tap only after a valid lift.
+        out.zPressure = 1;
+#else
         out.zPressure = fClicked ? 1 : 50;
+#endif
         out.xPosition = 1 + point.x;
         // The add-on expects y to grow away from the user.
         out.yPosition = 1 + kPadY + (kHeight - point.y);
@@ -172,16 +178,30 @@ class Touchpad {
 
         fTracking = false;
         if (!fDown) {
-            if (fMost == 2 && fStarted == 2 && !fMoved && !fClicked
-                    && !fPalm && now - fSince <= kTapTime)
+            const bool tap = fMost && fMost == fStarted && !fMoved && !fClicked
+                && !fPalm && now - fSince <= kTapTime;
+#ifdef PROBOOK_NATIVE_TAPS
+            // Keep the user's tap sensitivity and tap-drag settings in the
+            // add-on. A short touch followed by a lift has no pointer delta.
+            if (tap && fMost <= 2) {
+                fLater = Touch(0, fStart[0], fMost == 2 ? 3 : 1);
+                fLater.zPressure = 50;
+                fReset = true;
+                fTaps = 1;
+            }
+#else
+            if (tap && fMost == 2)
                 fTaps = 2;
+#endif
             fMost = 0;
         }
         out = Frame(fButtons);
-        // A rejected palm must cancel a possible tap in Haiku's add-on.
-        // With zero pressure the two-finger mask only clears its tap state.
+#ifndef PROBOOK_NATIVE_TAPS
+        // On r1beta6, a zero-pressure two-finger mask clears a possible
+        // tap in the add-on when the firmware reclassifies a palm.
         if (!fDown && fPalm && !fButtons)
             out.fingers = 3;
+#endif
         return true;
     }
 

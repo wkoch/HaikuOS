@@ -103,7 +103,7 @@ def verify_shared(trace, require_gpu=False):
         raise ValueError(f'Esperava uma única alocação UV em 1080p, obtive {len(allocations)}')
 
 
-def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None, metrics=None, software=False):
+def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None, metrics=None, software=False, bridge=False):
     prefix = '/'+secrets.token_hex(16)+'/'
     page = prefix + ('?adaptive' if dimensions else '')
     received = Event()
@@ -151,7 +151,8 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
                           file=prefs)
         env = dict(desktop if native else os.environ, LD_LIBRARY_PATH=str(libraries), PROBOOK_VIDEO_TRACE='1',
                    PROBOOK_VIDEO_FIXED='0', PROBOOK_VIDEO_SOFTWARE=str(int(software)), PROBOOK_VIDEO_CPU_SPLIT='0',
-                   PROBOOK_VIDEO_STAGE='0', PROBOOK_VP9_BUNDLED='0', MOZ_LOG='FFmpegVideo:5,Dmabuf:4' if native else 'FFmpegVideo:5')
+                   PROBOOK_VIDEO_STAGE='0', PROBOOK_VIDEO_BRIDGE=str(int(bridge)),
+                   PROBOOK_VP9_BUNDLED='0', MOZ_LOG='FFmpegVideo:5,Dmabuf:4' if native else 'FFmpegVideo:5')
         url = f'http://127.0.0.1:{server.server_port}{page}'
         log = profile/'playback.log'
         with log.open('w') as output, subprocess.Popen(
@@ -189,6 +190,13 @@ def run(executable, libraries, clip, desktop=None, direct=False, dimensions=None
             if any(key in trace for key in ('probook_transfer ', 'probook_cost ', 'probook_output ')):
                 raise ValueError('O controle por software passou pelo caminho adaptativo')
         info = {} if native or software else efficiency.choices(trace, 300)
+        if bridge:
+            route = 'bridge'
+            info.update(efficiency.bridge_counts(trace, 300))
+            print(f"Firefox {clip.stem} Vulkan, {info['surface_imports']} importações e "
+                  f"{info['surface_reuses']} reutilizações", flush=True)
+        elif 'probook_bridge ' in trace:
+            raise ValueError('O controle ativou um segundo dispositivo Vulkan')
         if metrics is not None:
             metrics.append(dict(clip=clip.stem, route=route, **result, **meter.report(), **info))
         if native or software:

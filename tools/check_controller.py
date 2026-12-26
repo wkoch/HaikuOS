@@ -54,7 +54,8 @@ def check(kit, sanitize=False):
         (tmp / 'pad/keyboard_mouse_driver.h').write_text(
             '#pragma once\n#include <SupportDefs.h>\n' + mouse[mouse.rindex('typedef struct {'):]
             + '\n' + types)
-        subprocess.run(['g++', *flags, '-std=gnu++17', '-DUSERLAND_HID', '-include', 'SupportDefs.h',
+        taps = ['-DPROBOOK_NATIVE_TAPS'] if 'fTapFingers' in (kit / 'sim/movement_maker.h').read_text() else []
+        subprocess.run(['g++', *flags, *taps, '-std=gnu++17', '-DUSERLAND_HID', '-include', 'SupportDefs.h',
                         '-I', tmp / 'pad', '-I', ROOT / 'tests/touchpad', '-I', ROOT / 'tests/hid',
                         '-I', kit / 'sim', '-I', hid, '-I', kit, ROOT / 'tests/touchpad_sim.cpp',
                         kit / 'sim/movement_maker.cpp', *sources, '-o', tmp / 'touchpad'], check=True)

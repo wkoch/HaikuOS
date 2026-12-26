@@ -66,6 +66,8 @@ test -f /system/lib/libavcodec.so.60
 test ! -e /system/lib/libavcodec.so.63
 profile=$(mktemp -d)
 echo 'user_pref("browser.dom.window.dump.enabled",true);' >"$profile/user.js"
+# Keep testing the codec even when a user-facing preference discourages AV1.
+echo 'user_pref("media.av1.enabled",true);' >>"$profile/user.js"
 MOZ_LOG=FFmpegVideo:5 PROBOOK_VIDEO_TRACE=1 /system/apps/Firefox/Firefox -no-remote -profile "$profile" file:///probook/lab-web.html >firefox.log 2>&1 &
 pid=$!
 sample_pid=

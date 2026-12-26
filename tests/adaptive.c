@@ -69,7 +69,11 @@ int main(void)
     assert(pb_plan(&s, 1920, 1080, 1984, 1024, 1024, 0) == PB_CPU);
     pb_observe(&s, PB_CPU, 1000, 100);
     assert(pb_plan(&s, 1920, 1080, 1984, 1024, 1024, 0) == PB_GPU);
+    s.cpu_retry = 59;
+    pb_plan(&s, 1920, 1080, 1984, 1024, 1024, 0);
+    assert(s.cpu_retry == 59);
     assert(pb_plan(&s, 1920, 1080, 2048, 1024, 1024, 0) == PB_GPU && !s.phase);
+    assert(!s.cpu_retry);
     pb_unavailable(&s);
     assert(pb_plan(&s, 1920, 1080, 2048, 1024, 1024, 1) == PB_GPU && !s.cooldown);
     assert(pb_stalled(&s, 17000) == 0);

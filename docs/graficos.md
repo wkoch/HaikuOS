@@ -302,3 +302,11 @@ No Haiku, o alvo de desenho representa a janela inteira. Se a janela muda de tam
 ## Cancelamento de quadro no WebRender
 
 Os patches [SWGL](../video/firefox/haiku-swgl.patch) e [da janela](../video/firefox/haiku-compositor.patch) devem ser aplicados juntos. Após cancelamento ou falha de mapeamento, o SWGL devolve o alvo com região vazia e pede uma repintura completa. Como o desenho direto pode ter alterado o bitmap, a janela suspende a apresentação, inclusive se o Haiku pedir a restauração de um trecho. A apresentação volta quando a região desenhada cobre a janela. Os testes exercitam esses métodos fora do libxul instalado.
+
+## Superfícies no decodificador do Firefox em 0.30.0
+
+Com `PROBOOK_VIDEO_BRIDGE=1`, o [FFmpeg privado](../video/firefox/ProBookBridge.h) cria um segundo dispositivo lógico Vulkan quando recebe a primeira imagem NV12 compatível. Os dois dispositivos estão no processo do decodificador. O segundo importa a memória da imagem e o semáforo de linha do tempo por descritores de arquivo. Ele pode consumir a imagem original sem duplicá-la em outra imagem NV12. O cache retém no máximo oito referências de até 8 MiB cada. A reutilização exige identidade da alocação e metadados compatíveis. Uma mudança das dimensões do conjunto de imagens libera as vistas anteriores.
+
+Se o consumidor recusar a importação, o produtor só retoma a superfície se a fila e o contador ainda corresponderem à exportação. A biblioteca desliga essa opção para o fluxo e processa o mesmo quadro localmente. Se não puder confirmar a posse, ela sinaliza erro. O [teste de recusa](../tests/bridge_reject.c) substitui o importador apenas no executável de teste.
+
+O Firefox do Haiku ainda recebe YUV420P na memória do navegador. Para entregar a textura diretamente ao WebRender da página, o Gecko do Haiku precisa importar a superfície no compositor e devolver a posse após o uso. O apresentador independente com `--ipc` testa a troca entre processos. Ele usa a escolha de Vulkan do FFmpeg privado e obtém o quadro de hardware antes da conversão para YUV420P. O ensaio nativo do Gecko com DMA-BUF continua específico do Linux.

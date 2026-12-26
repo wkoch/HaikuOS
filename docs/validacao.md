@@ -254,9 +254,29 @@ A rota adaptativa criou 16 pares de vistas Vulkan e reutilizou pares existentes 
 
 **Haiku em QEMU.** As duas imagens beta 6 iniciaram por USB e NVMe. A entrada sintética de 730 Hz foi reconhecida em 38 janelas. No laboratório hrev60317, o Firefox 161 reproduziu seis clipes de 60 quadros em software, com cinco descartes no primeiro e nenhum nos demais. O Gecko registrou 300 imagens em memória compartilhada no conjunto. As nove tentativas de apresentação Vulkan indicaram ausência de dispositivo. No teste separado do compositor, o app_server preservou os pixels anteriores durante o cancelamento até a repintura. O libxul do navegador segue original.
 
+## Resultados de 0.30.0
+
+**Firefox 162 no Linux, Radeon Navi 48.** A [medição local](firefox-0.30.0.json) reúne três clipes Full HD a 60 quadros por segundo, com 300 quadros por codec. As três rotas sem janela entregaram os 900 quadros sem descartes. A CPU representa a sessão do navegador e pode somar o tempo de várias threads.
+
+| Rota sem janela | CPU em ms por segundo | Descartes |
+| --- | ---: | ---: |
+| Software | 859,0 | 0/900 |
+| Vulkan com conversão adaptativa | 699,8 | 0/900 |
+| Vulkan com segundo dispositivo lógico | 742,0 | 0/900 |
+
+A rota adaptativa evitou 579 tentativas de importação. Ainda houve passagem por memória intermediária em todos os 900 quadros. A rota opcional importou 16 superfícies e reutilizou as vistas 884 vezes. A potência no JSON é da placa inteira. Havia outras tarefas em execução no computador. Uma rodada curta não estabelece economia de energia nem permite prever a autonomia do ProBook.
+
+**WebRender em Wayland.** Em outra série, o Gecko com DMA-BUF registrou 41 descartes em 2.160 quadros com cópia e 36 em 2.160 com exportação direta. Após o primeiro segundo de cada vídeo houve 10 e 13 descartes, respectivamente. A CPU ficou em 589,5 e 591,7 ms/s. Os resultados não demonstram vantagem consistente em fluidez.
+
+**Vulkan e recuperação.** Com validação de sincronização, o apresentador independente conferiu pixels e tempos de H.264, HEVC e VP9, inclusive entre processos. Outros 180 quadros de VP9 passaram por seis trechos com mudanças de resolução. Ao recusar a primeira importação em teste isolado, o FFmpeg voltou à rota local uma única vez. Os 300 quadros VP9 e seus tempos corresponderam à referência.
+
+**Haiku em QEMU.** As duas imagens beta 6 iniciaram por USB e NVMe. Uma execução do teste AV1 atingiu o limite de 12 segundos. A repetição com as mesmas imagens e o mesmo limite passou, sem causa estabelecida. O perfil temporário de teste habilita AV1 explicitamente. A simulação do touchpad passou nas duas revisões do complemento do Haiku, com verificação de memória e comportamento indefinido.
+
+Na hrev60317, o Firefox 161 reproduziu seis clipes por software. Houve quatro descartes no primeiro clipe e nenhum nos outros cinco. A verificação registrou 300 entregas em memória compartilhada. Sem a GPU, os nove testes de apresentação Vulkan retornaram indisponibilidade e o protocolo entre processos passou em 128 mensagens simuladas. O teste isolado do `app_server` conferiu 64 quadros e a recuperação após cancelamento. Nenhuma dessas verificações comprova aceleração na Renoir.
+
 ## Quando migrar para o SSD
 
-**A versão 0.27.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
+**A versão 0.30.0 permanece experimental.** Houve testes físicos em versões anteriores. O Wi-Fi, a saída de som, o teclado ABNT2, o mouse USB e o framebuffer Full HD a 60 Hz funcionaram no HP. Os resultados no Linux com outra Radeon e os boots em QEMU não substituem a confirmação na Renoir.
 
 Antes de considerar a troca do sistema único, acompanhe estas etapas em ordem.
 

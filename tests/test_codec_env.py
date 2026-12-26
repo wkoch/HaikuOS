@@ -29,10 +29,15 @@ class TransferEnv(unittest.TestCase):
             'planes_staged': ('1', '0', '1', '1', '0'),
             'adaptive': ('1', '0', '0', '0', '0'),
             'planes_adaptive': ('1', '0', '0', '0', '0'),
+            'bridge': ('1', '0', '0', '0', '0'),
             'quiet': ('0', '0', '0', '0', '0'),
         }
         for mode, flags in expected.items():
             self.assertEqual(self.flags(mode), flags, mode)
+
+    def test_opt_in_bridge(self):
+        self.assertEqual(self.env('bridge')['PROBOOK_VIDEO_BRIDGE'], '1')
+        self.assertEqual(self.env('adaptive', PROBOOK_VIDEO_BRIDGE='1')['PROBOOK_VIDEO_BRIDGE'], '0')
 
     def test_test_switches(self):
         for mode in ('software', 'vulkan'):

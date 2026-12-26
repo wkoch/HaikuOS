@@ -80,7 +80,10 @@ class Report(unittest.TestCase):
                 cmd = home / name
                 cmd.write_text('#!/bin/sh\n' + script + '\n')
                 cmd.chmod(0o755)
-            env = dict(os.environ, HOME=tmp, PROBOOK_MIC_RESULT='no_buffers',
+            shell_init = home / 'mock-session'
+            shell_init.write_text('function /boot/system/bin/probook-sessao { '
+                                  '[[ $1 == --modo ]] && echo frio; }\n')
+            env = dict(os.environ, HOME=tmp, BASH_ENV=str(shell_init), PROBOOK_MIC_RESULT='no_buffers',
                        PROBOOK_PANEL='hits=6 primary=6 secondary=1 up=7',
                        PROBOOK_ROUND_0=('hits=0 primary=0 secondary=0 up=0\n'
                                         'ELAN-events /dev/input/mouse/i2c/0 04f3:312c primary=0 '
@@ -95,6 +98,7 @@ class Report(unittest.TestCase):
             for key in ['8086:2723', '1234:abcd', 'PNP0C50', 'probook/elan ELAN071B']:
                 self.assertIn(key, report)
             self.assertIn('audio_input available channels=2 rate=48000', report)
+            self.assertIn('energia frio', report)
             self.assertIn('efficiency elapsed_s=1.000 cpu_pct=18.500', report)
             self.assertIn('audio_test no_buffers', report)
             self.assertIn('panel hits=6 primary=6 secondary=1 up=7', report)

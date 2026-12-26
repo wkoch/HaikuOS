@@ -6,6 +6,7 @@
 enum { PB_GPU, PB_CPU, PB_SAMPLES = 9 };
 typedef struct PBAdaptive {
     int width, height, pitch[3], separate;
+    unsigned cpu_retry;
     unsigned phase, winner, cooldown, slow, blocked, misses, period;
     uint32_t wall[2][PB_SAMPLES], cpu[2][PB_SAMPLES];
 } PBAdaptive;

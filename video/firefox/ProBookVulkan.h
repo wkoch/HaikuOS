@@ -299,7 +299,7 @@ done:
 
 // All downloads here wait for completion. Borrow the references for that
 // interval and let host_map_frame retain its own references when needed.
-int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage)
+int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int stage, unsigned *retry)
 {
     if (!src || !src->hw_frames_ctx || !src->data[0] || src->format != AV_PIX_FMT_VULKAN ||
         src->width <= 0 || src->height <= 0 || src->width > 16384 || src->height > 16384 ||
@@ -321,6 +321,15 @@ int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int s
         .buf = { dst->buf[0] }, .data = { dst->data[0] },
         .linesize = { dst->linesize[0], stride },
     };
+    // Some Gecko mappings cannot be pinned. Back off independently of
+    // shader imports. A stride or resolution change resets the decoder state.
+    if (!stage && retry && *retry) {
+        --*retry;
+        stage = 1;
+        const char *trace = getenv("PROBOOK_VIDEO_TRACE");
+        if (trace && !strcmp(trace, "1"))
+            fprintf(stderr, "probook_cpu_import skipped\n");
+    }
     if (!stage && ((fp->p.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT) ||
         ((p->vkctx.extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY) && !p->avoid_host_import))) {
         size_t size = (size_t)stride * AV_CEIL_RSHIFT(src->height, 1);
@@ -336,5 +345,5 @@ int av_probook_download(AVFrame *dst, AVFrame *src, AVBufferRef **scratch, int s
         nv.buf[1] = *scratch;
         nv.data[1] = (*scratch)->data;
     }
-    return vulkan_transfer_frame(hwfc, &nv, src, 0, dst);
+    return vulkan_transfer_frame(hwfc, &nv, src, 0, dst, retry);
 }

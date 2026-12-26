@@ -277,6 +277,36 @@ int main()
         assert(p.total.held == 2 && p.Take().presses == std::vector<uint32>{2});
     }
 
+    // Let the add-on handle tap-drag, double clicks and user preferences.
+    for (unsigned slots : {1u, 5u}) {
+        Pad p(slots);
+        const std::vector<Finger> one = {{1, 300, 300}};
+        p.Frame(one);
+        p.Frame({});
+        p.Frame(one);
+        p.Frame({});
+        assert(p.Take().presses == std::vector<uint32>({1, 1}));
+
+        p.Frame(one);
+        p.Frame({});
+        p.Frame(one);
+        assert(p.total.held == 1);
+        p.Frame({{1, 350, 300}});
+        p.Frame({{1, 400, 300}});
+        assert(p.total.held == 1 && p.total.x > 0);
+        assert(p.Take().presses == std::vector<uint32>{1});
+
+        touchpad_settings disabled = kDefaultTouchpadSettings;
+        disabled.tapgesture_sensibility = 0;
+        p.maker.SetSettings(disabled);
+        assert(p.Tap(one).presses.empty());
+#ifdef PROBOOK_NATIVE_TAPS
+        assert(p.Tap({{1, 300, 300}, {2, 500, 300}}).presses.empty());
+#endif
+        p.Frame(one, true);
+        assert(p.Take().presses == std::vector<uint32>{1});
+    }
+
     // Palms carry no confidence.
     Pad palm(5);
     for (int i = 0; i < 30; ++i) {

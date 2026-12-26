@@ -89,10 +89,11 @@ A segunda rotina baixa o patchset do Firefox 161 fixado por revisão e SHA-256, 
 Use também Weston com os módulos headless, GL e kiosk-shell (testado com Weston 16), um Firefox com o suporte Vulkan do Gecko e acesso a uma Radeon pelo DRM. Para executar as duas comparações juntas, use
 
 ```sh
-python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --surfaces --webrender --metrics out/playback.json
+python3 tools/firefox_codec.py --firefox /usr/bin/firefox --ffvpx --surfaces --webrender --bridge --metrics out/playback.json
 ```
 
 - `--metrics` acrescenta uma passagem por software antes da adaptativa no Firefox sem janela. Confere os pixels finais dentro de cada par. O arquivo de saída registra medidas de CPU, temporização, RAM e sensores disponíveis. Veja [como interpretar as unidades e as limitações](../docs/eficiencia.md).
+- `--bridge` inclui uma passagem extra pelo Firefox com dois dispositivos lógicos na mesma GPU. A matriz `bridge` registra as importações e reutilizações. O destino final ainda é a memória do navegador. Com `--surfaces`, o teste VP9 também simula uma recusa de importação e confere os 300 quadros com a referência.
 - `--webrender` abre uma sessão Wayland temporária para cada passagem e usa o executável original do Firefox. O perfil descartável ativa a decodificação Vulkan e a preferência pelo FFmpeg do sistema, que aponta para as bibliotecas locais. Alterna `media.hardware-video-decoding-vulkan.direct-export.enabled` e compara o último quadro. O [verificador](../tools/webrender.py) requer os registros detalhados de FFmpegVideo e Dmabuf no formato do Firefox 162. A ausência dos marcadores impede confirmar a rota. Um WebM adicional reúne seis segmentos VP9 sem recodificação. A página observa as dimensões via `requestVideoFrameCallback` e o teste compara a sequência com os registros do decodificador.
 - `--surfaces` testa o apresentador fora do navegador. Além do caso com um dispositivo, ele importa a memória e o semáforo em outro dispositivo lógico da mesma GPU e [reutiliza as importações](../docs/graficos.md#reutilização-de-superfícies-em-0260) entre processos. A passagem de verificação faz uma leitura separada para comparar todos os pixels visíveis com a saída por software. O ensaio inclui mudanças de resolução em VP9 e repete a apresentação e a verificação com o [consumidor em outro processo](../docs/graficos.md#superfícies-entre-processos-em-0250).
 

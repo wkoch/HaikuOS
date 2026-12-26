@@ -91,6 +91,11 @@ class Efficiency(unittest.TestCase):
         from tools.compare import efficiency_status, input_status
         report = ('efficiency elapsed_s=1.000 cpu_pct=18.500 used_mib=320.000 '
                   'amd_peak_c=54.200 battery_valid_s=1.000 battery_w=8.000 battery_j=8.000')
+        power = 'energia frio\namd_pstates ativo\n'
+        self.assertEqual(list(efficiency_status(power + report))[:2],
+                         ['Agendador  economia de energia', 'AMD P-States  observado no log'])
+        self.assertFalse(list(efficiency_status(power * 2)))
+        self.assertFalse(list(efficiency_status('energia frio PRIVATE\namd_pstates ativo PRIVATE')))
         self.assertIn('8.000 W', list(efficiency_status(report))[-1])
         self.assertIn('indisponível', list(efficiency_status(report.replace('8.000','na')))[-1])
         self.assertFalse(list(efficiency_status(report+' PRIVATE')))
@@ -124,12 +129,26 @@ class Efficiency(unittest.TestCase):
             with self.assertRaises(ValueError):
                 e.summary(rows)
 
+    def test_bridge_traces(self):
+        trace = 'probook_bridge import\nprobook_bridge reuse\n'
+        self.assertEqual(e.bridge_counts(trace, 2), dict(surface_imports=1, surface_reuses=1))
+        for bad in (trace + 'probook_bridge fallback\n', trace.replace('reuse', 'import'),
+                    'probook_bridge reuse\nprobook_bridge import\n', ''):
+            with self.assertRaises(ValueError):
+                e.bridge_counts(bad, 2)
+
     def test_summary_transfers(self):
         a = dict(clip='vp9', route='software', total=10, dropped=0, ms=500, checksum=33,
                  startup_frames=2, startup_dropped=0, steady_frames=8, steady_dropped=0)
         b = dict(a, route='adaptive', gpu_frames=7, cpu_frames=3, direct_frames=6,
                  staged_frames=1, view_pairs_created=2, view_pairs_reused=5,
                  cpu_host_frames=1, cpu_staged_frames=2)
+        c = dict(b, route='bridge', surface_imports=3, surface_reuses=7, cpu_import_skips=1)
+        self.assertEqual(e.summary([a,b],[c])['bridge']['surface_reuses'], 7)
+        for bad in (dict(c, surface_reuses=6), dict(c, cpu_import_skips=3),
+                    dict(c, checksum=0), dict(c, surface_imports=True)):
+            with self.assertRaises(ValueError):
+                e.summary([a,b],[bad])
         result = e.summary([a,b])['adaptive']
         self.assertEqual(result['view_pairs_reused'], 5)
         for k in ('cpu_frames','gpu_frames','direct_frames','view_pairs_created','cpu_staged_frames'):

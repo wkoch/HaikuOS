@@ -241,6 +241,7 @@ int av_probook_import(AVFrame *dst, const PBWire *w, int fds[2])
         return AVERROR(ENOMEM);
     }
     v->internal->pb_serial = w->serial;
+    v->internal->pb_owned = 1; // vulkan_frame_free_cb owns the imported VkImage
     dst->format = AV_PIX_FMT_VULKAN;
     dst->data[0] = (uint8_t *)v;
     dst->width = w->width;
@@ -281,6 +282,22 @@ int av_probook_release(AVFrame *dst, uint64_t *timeline)
     if (ret >= 0)
         *timeline = view->sem_value[0];
     return ret;
+}
+
+// For a synchronous consumer that has stopped trying to import the image.
+// Never take it back after a successful acquire or a changed timeline.
+int av_probook_cancel_export(AVFrame *src, uint64_t timeline)
+{
+    AVHWFramesContext *source = (AVHWFramesContext *)src->hw_frames_ctx->data;
+    VulkanFramesPriv *from = source->hwctx;
+    VulkanDevicePriv *a = source->device_ctx->hwctx;
+    AVVkFrame *f = (AVVkFrame *)src->data[0];
+    uint64_t counter;
+    if (f->queue_family[0] != VK_QUEUE_FAMILY_EXTERNAL || timeline != f->sem_value[0] ||
+        a->vkctx.vkfn.GetSemaphoreCounterValue(a->p.act_dev, f->sem[0], &counter) != VK_SUCCESS ||
+        counter != timeline)
+        return AVERROR(EINVAL);
+    return prepare_frame(source, &from->compute_exec, f, PREP_MODE_EXTERNAL_IMPORT);
 }
 
 int av_probook_reclaim(AVFrame *src, uint64_t timeline)

@@ -18,9 +18,10 @@
      if (HAVE_THREADS && !avci->frame_thread_encoder) {
          /* Frame-threaded decoders call FFCodec.init for their child contexts. */
          lock_avcodec(codec2);
-@@ -477,6 +481,11 @@
+@@ -477,6 +481,12 @@
          ff_hwaccel_uninit(avctx);
 
++        pb_bridge_free(&avci->pb_bridge);
 +        av_buffer_unref(&avci->pb_uv);
 +        if (avci->pb_buffer) {
 +            avctx->get_buffer2 = avci->pb_buffer;
@@ -30,7 +31,7 @@
 
  #if CONFIG_LCMS2
          ff_icc_context_uninit(&avci->icc);
-@@ -719,7 +728,8 @@
+@@ -719,7 +729,8 @@
 
  int avcodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
  {
@@ -42,7 +43,7 @@
  #define WRAP_CONFIG(allowed_type, field, var, field_type, sentinel_check)   \
 --- a/libavcodec/internal.h
 +++ b/libavcodec/internal.h
-@@ -49,4 +49,10 @@
+@@ -49,4 +49,11 @@
 +#include "ProBookAdaptive.h"
  typedef struct AVCodecInternal {
 +    // Original browser allocator, never used for Vulkan reference frames.
@@ -50,6 +51,7 @@
 +    enum AVPixelFormat (*pb_format)(AVCodecContext *, const enum AVPixelFormat *);
 +    AVBufferRef *pb_uv;
 +    PBAdaptive pb_adaptive;
++    struct PBBridge *pb_bridge;
      /**
       * When using frame-threaded decoding, this field is set for the first
       * worker thread (e.g. to decode extradata just once).

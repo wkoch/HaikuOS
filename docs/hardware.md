@@ -226,7 +226,7 @@ O teste da versão 0.27.0 no ProBook teve cliques corretos no touchpad, sem rola
 
 O touchpad estava no modo de mouse do firmware. O [patch 0014](../patches/0014-elan-touchpad.patch) pede o modo Precision Touchpad e publica `/dev/input/touchpad/i2c/0`. O add-on do próprio Haiku passa a tratar movimento, toque e rolagem. O [conversor](../native/ProBookTouchpad.h) acrescenta o toque de dois dedos e conserva o clique direito no canto inferior direito. As preferências **Input** do Haiku ajustam velocidade e rolagem.
 
-O [teste](../tests/touchpad_sim.cpp) usa um descritor sintético e o código de gestos do Haiku r1beta6. O descritor real do ELAN 04f3:312c não foi coletado. **Falta testar no notebook.** Se o ponteiro parar, use um mouse USB e crie `/boot/home/config/settings/kernel/drivers/probook_i2c` com a linha `gestures false`, depois reinicie. Em *Try Haiku* sem gravação persistente, volte à imagem 0.27.0.
+O [teste](../tests/touchpad_sim.cpp) usa um descritor sintético e o código de gestos do Haiku r1beta6. O descritor real do ELAN 04f3:312c não foi coletado. O teste físico posterior confirmou a rolagem com dois dedos na 0.28.0. Se o ponteiro parar, use um mouse USB e crie `/boot/home/config/settings/kernel/drivers/probook_i2c` com a linha `gestures false`, depois reinicie. Em *Try Haiku* sem gravação persistente, volte à imagem 0.27.0.
 
 ## Ajustes da versão 0.29.0
 
@@ -234,8 +234,14 @@ O relato da 0.28.0 no notebook confirmou a rolagem com dois dedos e o toque na t
 
 - **Ponteiro:** no primeiro início, a velocidade do touchpad passa de 65536 para 131072. Ajuste em **Input** se preferir.
 - **ABNT2:** com o sistema em português, o primeiro início carrega o ABNT2. Nos seguintes, ele é recarregado somente se já for o mapa salvo.
-- **Calor:** o processador fica sem turbo (modo de economia do Haiku) e o Firefox deixa de pedir vídeo AV1. O botão **Modo frio** no painel ProBook desliga a economia. O efeito na temperatura depende do módulo `amd_pstates`; o relatório registra se ele apareceu no syslog.
+- **Calor:** a sessão seleciona o modo de economia do Haiku e o Firefox recebe a preferência `media.av1.enabled=false`. Essa configuração não comprova que o turbo foi desativado ou que um site selecionou outro codec. O botão **Modo frio** no painel ProBook desliga a economia. O efeito na temperatura depende do módulo `amd_pstates`; o relatório registra se ele apareceu no syslog.
 - **YouTube:** o Firefox permite reprodução automática com som em `www.youtube.com`. É a mudança que o relato associou à melhora, sem causa confirmada.
 - **Menu da pena:** **Windows + M**, ou a tecla Menu em teclados que a tenham.
 
 Ao abrir um menu com o mouse e continuar pelo teclado, o Enter pode acionar o item sob o ponteiro em vez do selecionado. É o comportamento do menu do Haiku; use a seta para a direita ou o lançador.
+
+## Touchpad e energia em 0.30.0
+
+O driver identifica durante a compilação se o complemento de entrada do Haiku já trata toques com dois dedos. Na beta 6 o driver emula o clique secundário. Na hrev60317 ele delega o clique ao complemento após validar a retirada dos dedos. Isso evita gerar o clique duas vezes e deixa o complemento aplicar as preferências de sensibilidade. A simulação cobre mudança de contato para palma, botão físico durante um pacote dividido e o tempo restante de uma leitura após receber dados de outro dispositivo. A latência do ELAN real continua sem medição nesta versão.
+
+A sessão reaplica o modo salvo, inclusive baixa latência. Se a gravação falhar, o painel distingue a alteração temporária da persistida. O comparador mostra separadamente o agendador e a presença da mensagem do AMD P-States no log. A ausência da mensagem pode resultar da rotação do log. Para quantificar o efeito térmico é preciso medir temperatura e descarga na mesma carga.

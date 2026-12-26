@@ -71,6 +71,8 @@ static int pb_hold(AVCodecContext *c, int w, int h, int record)
     return skip;
 }
 
+static void pb_bridge_init(AVCodecContext *c);
+
 static void pb_open(AVCodecContext *c)
 {
     AVBufferRef *device = NULL;
@@ -98,6 +100,8 @@ static void pb_open(AVCodecContext *c)
         return;
     }
     c->hw_device_ctx = device;
+    if (pb_switch("PROBOOK_VIDEO_BRIDGE"))
+        pb_bridge_init(c);
     c->internal->pb_format = c->get_format;
     c->get_format = pb_choose;
     c->internal->pb_buffer = c->get_buffer2;
@@ -149,7 +153,8 @@ static int pb_download(AVCodecContext *c, AVFrame *dst, AVFrame *src, int cpu, i
     if (adaptive && !cpu)
         pb_unavailable(&c->internal->pb_adaptive);
     *used = PB_CPU;
-    return av_probook_download(dst, src, &c->internal->pb_uv, pb_switch("PROBOOK_VIDEO_STAGE"));
+    return av_probook_download(dst, src, &c->internal->pb_uv, pb_switch("PROBOOK_VIDEO_STAGE"),
+                               &c->internal->pb_adaptive.cpu_retry);
 }
 
 static int pb_route(AVCodecContext *c, AVFrame *dst, AVFrame *src)
@@ -190,6 +195,8 @@ static int pb_route(AVCodecContext *c, AVFrame *dst, AVFrame *src)
     return ret;
 }
 
+#include "ProBookBridge.h"
+
 static int pb_receive(AVCodecContext *c, AVFrame *frame)
 {
     // Gecko's Vulkan decoder owns its device and its frame allocator. Leave
@@ -198,7 +205,7 @@ static int pb_receive(AVCodecContext *c, AVFrame *frame)
     const int accelerated = frame->format == AV_PIX_FMT_VULKAN && !native;
     if (accelerated) {
         AVFrame *host = av_frame_alloc();
-        int ret = host ? pb_route(c, host, frame) : AVERROR(ENOMEM);
+        int ret = host ? pb_output(c, host, frame) : AVERROR(ENOMEM);
         if (ret >= 0 && pb_switch("PROBOOK_VIDEO_TRACE"))
             fprintf(stderr, "probook_output %s\n",
                     host->buf[1] ? "planes" : "single");

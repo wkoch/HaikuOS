@@ -41,6 +41,16 @@ def transfers(lines, gpu):
     return counts
 
 
+def bridge_counts(trace, count):
+    rows = [line for line in trace.splitlines() if line.startswith('probook_bridge ')]
+    imports = rows.count('probook_bridge import')
+    reused = rows.count('probook_bridge reuse')
+    if (len(rows) != count or imports + reused != count or not imports or not reused or
+            rows[0] != 'probook_bridge import'):
+        raise ValueError('Entrega das superfícies Vulkan incompleta')
+    return dict(surface_imports=imports, surface_reuses=reused)
+
+
 def choices(trace, count, separate=False):
     rows = re.findall(r'^probook_cost (gpu|cpu) wall_us=(\d+) cpu_us=(\d+)$', trace, re.M)
     picks = re.findall(r'^probook_choice (cpu|gpu) gpu_us=\d+/\d+ cpu_us=\d+/\d+$', trace, re.M)
@@ -54,11 +64,12 @@ def choices(trace, count, separate=False):
         raise ValueError('Contagem inconsistente das transferências adaptativas')
     host = lines.count('probook_unpack host')
     staged = lines.count('probook_unpack staged')
-    if host + staged != count-gpu:
+    skipped = lines.count('probook_cpu_import skipped')
+    if host + staged != count-gpu or skipped > staged:
         raise ValueError('Separação UV na CPU incompleta')
     wall = [int(row[1]) for row in rows]
     return dict(**transfers(lines, gpu), choices=picks, gpu_frames=gpu, cpu_frames=count-gpu,
-                cpu_host_frames=host, cpu_staged_frames=staged,
+                cpu_host_frames=host, cpu_staged_frames=staged, cpu_import_skips=skipped,
                 transfer_cpu_us=sum(int(row[2]) for row in rows),
                 transfer_p95_us=percentile(wall, .95), transfer_p99_us=percentile(wall, .99))
 
@@ -128,12 +139,15 @@ class PlaybackMeter:
         return stats
 
 
-def summary(playback):
+def summary(playback, bridge=()):
     """Compare only paired clips. The two compositor setups are independent."""
     groups = {}
     detail = ('direct_frames', 'staged_frames', 'view_pairs_created', 'view_pairs_reused',
               'cpu_host_frames', 'cpu_staged_frames')
-    for row in playback:
+    if not isinstance(bridge, (list, tuple)) or any(
+            not isinstance(row, dict) or row.get('route') != 'bridge' for row in bridge):
+        raise ValueError('Ensaio de importação Vulkan inválido')
+    for row in [*playback, *bridge]:
         if not isinstance(row, dict):
             raise ValueError('Amostra inválida')
         required = ('clip', 'route', 'total', 'dropped', 'ms', 'checksum',
@@ -150,11 +164,11 @@ def summary(playback):
             if value is not None and (type(value) not in (int, float) or not 0 <= value < math.inf):
                 raise ValueError('Métrica inválida')
         route = row['route']
-        if route not in ('software', 'adaptive', 'copy', 'direct'):
+        if route not in ('software', 'adaptive', 'bridge', 'copy', 'direct'):
             raise ValueError('Rota desconhecida')
         # Older reports have only gpu_frames and cpu_frames.
         if any(k in row for k in detail):
-            if (route != 'adaptive' or
+            if (route not in ('adaptive', 'bridge') or
                     any(type(row.get(k)) is not int or row[k] < 0
                         for k in (*detail, 'gpu_frames', 'cpu_frames')) or
                     row['gpu_frames'] + row['cpu_frames'] != row['total'] or
@@ -162,6 +176,15 @@ def summary(playback):
                     row['view_pairs_created'] + row['view_pairs_reused'] != row['gpu_frames'] or
                     row['cpu_host_frames'] + row['cpu_staged_frames'] != row['cpu_frames']):
                 raise ValueError('Contagem inconsistente na conversão de vídeo')
+        if 'cpu_import_skips' in row and (type(row['cpu_import_skips']) is not int or
+                not 0 <= row['cpu_import_skips'] <= row.get('cpu_staged_frames', -1)):
+            raise ValueError('Contagem de tentativas de importação inválida')
+        if route == 'bridge':
+            if ('cpu_import_skips' not in row or
+                    any(type(row.get(k)) is not int or row[k] <= 0
+                        for k in ('surface_imports', 'surface_reuses')) or
+                    row['surface_imports'] + row['surface_reuses'] != row['total']):
+                raise ValueError('Contagem inválida de superfícies Vulkan')
         native = route in ('copy', 'direct')
         trial = row.get('trial', 1)
         if type(trial) is not int or trial < 1:
@@ -179,14 +202,17 @@ def summary(playback):
             raise ValueError('Contagem inconsistente de quadros')
     for (_, native, _), pair in groups.items():
         names = ('copy', 'direct') if native else ('software', 'adaptive')
+        if not native and bridge:
+            names += ('bridge',)
         if set(pair) != set(names):
             raise ValueError('Falta a outra rota no par')
-        first, second = map(pair.get, names)
-        if any(first[k] != second[k] for k in ('total', 'ms', 'checksum')):
-            raise ValueError('Clipes incompatíveis na comparação')
+        first = pair[names[0]]
+        for other in names[1:]:
+            if any(first[k] != pair[other][k] for k in ('total', 'ms', 'checksum')):
+                raise ValueError('Clipes incompatíveis na comparação')
 
     output = {}
-    for route in ('software', 'adaptive', 'copy', 'direct'):
+    for route in ('software', 'adaptive', 'bridge', 'copy', 'direct'):
         rows = [pair[route] for pair in groups.values() if route in pair]
         if not rows:
             continue
@@ -204,6 +230,9 @@ def summary(playback):
             raise ValueError('Métricas fora da faixa numérica')
         if all(detail[0] in r for r in rows):
             stats.update({k:sum(r[k] for r in rows) for k in detail})
+        for k in ('surface_imports', 'surface_reuses', 'cpu_import_skips'):
+            if all(k in r for r in rows):
+                stats[k] = sum(r[k] for r in rows)
         output[route] = stats
     return output
 
@@ -215,7 +244,8 @@ if __name__ == '__main__':
     parser.add_argument('report', type=Path)
     args = parser.parse_args()
     try:
-        data = summary(json.loads(args.report.read_text())['playback'])
+        document = json.loads(args.report.read_text())
+        data = summary(document['playback'], document.get('bridge', ()))
         if not data:
             raise ValueError('Sem clipes')
     except (ValueError, OSError, KeyError, TypeError, OverflowError) as error:
@@ -236,3 +266,9 @@ if __name__ == '__main__':
               f"intermediário {adaptive['staged_frames']}")
         print(f"Quadros na CPU           host {adaptive['cpu_host_frames']}   "
               f"intermediário {adaptive['cpu_staged_frames']}")
+
+    if 'cpu_import_skips' in adaptive:
+        print(f"Tentativas de importação evitadas na CPU   {adaptive['cpu_import_skips']}")
+    if 'bridge' in data:
+        print(f"Segundo dispositivo      importações {data['bridge']['surface_imports']}   "
+              f"reutilizações {data['bridge']['surface_reuses']}")

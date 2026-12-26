@@ -1,6 +1,6 @@
 # Como o ProBook distribui o trabalho de vídeo
 
-O controle de 0.27.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
+O controle de 0.30.0 roda na biblioteca FFmpeg privada do Firefox da imagem Radeon. As imagens beta 6 recebem o medidor do sistema. O driver ELAN atualizado acompanha a variante I²C e o laboratório. O código não muda o brilho, a taxa de atualização, o conteúdo dos sites ou a resolução de vídeo.
 
 ## Escolha por fluxo
 
@@ -50,7 +50,7 @@ Os percentis de intervalo em JavaScript medem as chamadas de `requestVideoFrameC
 
 Com `--metrics --webrender`, cada clipe passa por cópia, exportação direta, exportação direta e cópia. Cada passagem abre um perfil temporário novo. O campo `trial` identifica a dupla de comparação. A primeira notificação com tempo do vídeo de pelo menos um segundo define `startup_ms`. Os contadores `startup_frames` e `startup_dropped` incluem essa notificação. Os campos `steady_frames` e `steady_dropped` registram a diferença até o fim. O campo `steady_p99_ms` mede o intervalo de notificações nessa segunda parte. A divisão ajuda a localizar as pausas, sem atribuir uma causa a elas.
 
-Para reproduzir o resumo a partir de um relatório da versão 0.27.0, execute `python3 tools/efficiency.py docs/firefox-0.27.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.
+Para reproduzir o resumo a partir de um relatório da versão 0.30.0, execute `python3 tools/efficiency.py docs/firefox-0.30.0.json`. A ferramenta verifica o par de rotas de cada clipe, a duração, o total de quadros e a assinatura final. A CPU é a soma dos milissegundos de processamento dividida pela duração observada em segundos. A potência média da placa é ponderada pela duração das amostras. O resumo exibe `n/d` se faltar a medição em alguma passagem.
 
 ## Transferências observadas
 
@@ -66,3 +66,9 @@ Na rota adaptativa, o relatório de 0.27.0 separa os quadros em quatro grupos. A
 Sem `PROBOOK_VIDEO_TRACE=1`, o decodificador consulta o relógio de CPU da thread durante a calibração e deixa de consultá-lo enquanto usa a rota escolhida. Continua medindo o tempo decorrido de cada transferência para detectar atrasos. Em 600 quadros estáveis, o [teste da política](../tests/adaptive.c) exige 40 quadros com medição de CPU em vez de 600. A troca entre uma alocação e três reinicia a calibração mesmo quando as dimensões e os passos de linha não mudam. Com diagnóstico, todos os quadros continuam medidos. A redução de consultas não é uma medida de economia na bateria.
 
 `view_pairs_created` e `view_pairs_reused` contam pares de vistas Y e UV usados pelo shader. A soma deve coincidir com `gpu_frames`. Essas vistas descrevem as imagens existentes na GPU. Reutilizá-las poupa chamadas ao driver. A contagem não mede tráfego de memória. A rota `direct` do WebRender com janela tem outra função e usa DMA-BUF no Linux.
+
+## Custos de importação em 0.30.0
+
+Quando a importação direta da memória do navegador falha na conversão por CPU, as próximas 59 conversões por essa rota usam o caminho intermediário. Depois o decodificador pode tentar de novo. Uma troca de tamanho, passo das linhas ou disposição dos planos reinicia o controle. A contagem `cpu_import_skips` mede tentativas evitadas. O número de cópias ainda depende do suporte do driver e do alocador.
+
+A opção `--bridge` de `tools/firefox_codec.py` registra em uma lista separada o ensaio com o segundo dispositivo Vulkan. O resumo exige os mesmos clipes, durações, assinaturas e totais da passagem de referência. As médias de CPU da sessão e a potência da placa inteira têm abrangências diferentes. Consulte os [resultados da rodada](validacao.md#resultados-de-0300) antes de escolher a rota.
